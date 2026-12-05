@@ -1,0 +1,19 @@
+# Testing and acceptance
+
+Do not ship until core tests pass and both intended users approve on actual phones. Use synthetic audio/authorized fixtures and fake metadata, no private song uploads in repo.
+
+## Automated
+Unit: version tag parser (invalid/overflow/monotonic), recursive paginated scan (folders, empty, MIME, Unicode, trashed, failed page, duplicate, shortcut), source keys/account isolation, metadata fallback, queue shuffle/repeat, playlist ordering, sleep timer, cache invalidation, bounded retry, update comparison. MockWebServer: files.list fields/query/encoding, pagination, auth header only for trusted endpoint, 206 Range and seek, 401 refresh once, 403 permission vs quota, 429 Retry-After, 404, 5xx and offline/cancel; ensure tokens redacted. Room: migrations, transactions and per-account queries. Compose UI tests: home tiles/nav, player controls and state, empty/loading/error/offline, consent cancel, large font, accessibility labels, preview screenshots.
+After scaffold run ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug and connectedDebugAndroidTest on supported emulator/device when possible. Record actual results and SDK. CI release verify signing and SHA-256.
+
+## Manual device matrix
+- Install fresh on both phones; account A/B are different from device primary account where applicable. Connect, cancel, deny/retry, choose folder and nested subfolders, verify only selected account contents. Confirm unrelated files ignored and no Drive mutations.
+- Scan 200+ real private tracks on brother device (never upload metadata to repo); compare counts, Unicode titles, artwork/fallback; rescan added/moved/deleted tracks; failed scan preserves existing metadata.
+- Play MP3 and available formats, seek at beginning/middle/end, queue, previous/next, shuffle, repeat-one/all, pause/resume, headphone disconnect, Bluetooth and audio focus, lockscreen, notification, Home/background, screen rotation, process restart. Test low network and buffering without crash.
+- Expire/revoke grant, test re-consent; switch accounts during playback/download; confirm prior account queue/data not visible. Local music works without login. Offline fully downloaded track plays, missing download marked; cancellation removes partial file, cache eviction does not delete explicit downloads. Clear/disconnect confirmation and no cross-account data.
+- Test slow/offline/permission/quota errors with mock or controlled state, not deliberate quota exhaustion. Check Wi-Fi-only constraints and low storage. Check battery/background behavior.
+- Visual compare Home/Player at 360/393dp + both phones to UI_DESIGN and reference; check spacing, colors, lime controls, artwork, navigation, fallback logo, TalkBack, text scaling and insets. Adaptive icons verify circle/squircle masks and Android themed icon.
+- Signed release: verify actual cert, checksum, versionName/versionCode, install upgrade without data loss, rollback policy (no versionCode decrease), no debug signing. Review APK/logs for secrets and private account names. Verify update action opens correct GitHub page; no auto install.
+ 
+## Release gate
+P0/P1 requirements in PRODUCT_REQUIREMENTS completed or explicit owner-approved deferral; no P0 crash/security issue; two device runs with evidence; privacy review, actual Google authorization, CI pass and signed APK verified. Owner approves release tag.

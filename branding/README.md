@@ -1,0 +1,3 @@
+# Xurify branding
+
+logo.svg is the full master (black background and lime mark); waveform.svg is transparent. Android ic_logo.xml matches full geometry and ic_waveform.xml matches transparent mark. Foreground adaptive icon is uniformly scaled to 75% for safe masking; monochrome uses identical scaled geometry in white for OS tinting. Android 26+ adaptive icons and 33+ themed resources included. Use @mipmap/ic_launcher / @mipmap/ic_launcher_round in manifest; @drawable/ic_waveform for in-app headers/art fallback. SVGs can be rendered to 1024px PNG for Gmail; no external font or gradient. ui-reference.svg is a redrawn vector reference of approved home/player layout, not working UI. XML compilation/device mask still needs Android build.
