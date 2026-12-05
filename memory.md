@@ -26,6 +26,16 @@ Updated: 2026-12-05. This file is the canonical project context for humans and A
 
 ## Status / next actions
 Confirmed: name, official Gmail created, waveform concept, approved UI, personal-only scope, repository exists. Owner's progress checklist indicated signing keystore generated; location/fingerprint not independently verified. Do not regenerate if already created.
-This handoff establishes docs + branding resources only. No Android Gradle scaffold, real login, signed build, cloud configuration or test results confirmed.
-Next: inspect existing repo and signing certificate privately; scaffold Android; establish CI; register OAuth Android clients; build UI using fake repository fixtures; prove real Drive authorization/listing/streaming; then offline/local features; test both phones; release v1.0.0.
-Open items: actual test account emails, keystore details, Cloud project ID, device SDK levels, exact dependency versions; never publish these private details or invent them.
+M0 established the documentation and branding resources. M1 adds the Android scaffold and debug-only CI; no real login, release-signed build or Google Cloud configuration is confirmed.
+Next: review M1 checks and screenshots, then start M2 with owner-confirmed test accounts, Android OAuth clients and an account-bound, read-only Drive folder scan. M3 covers actual streaming with Media3. Verify the owner's existing signing certificate privately before a signed build; test on both phones and wait for owner approval before a release.
+Open items: actual test account emails, keystore details, Cloud project ID, device SDK levels, and dependencies for later milestones. Keep test account, signing and Cloud details private.
+
+## M1 handoff — 2026-12-05
+- Review branch: `feat/m1-android-foundation`; no change to repository visibility, no tag, and no release workflow or publication.
+- Single `:app` module, application ID `com.xurify.music`; minSdk 26, compile/targetSdk 36, APK bytecode target 17. Wrapper Gradle 8.13, AGP 8.13.2, Kotlin/Compose compiler plugin 2.2.21, Compose BOM 2025.10.01, Activity 1.11.0 and Navigation 2.9.5. Verified the official wrapper JAR and distribution SHA-256 values; the wrapper pins the distribution hash.
+- Customized Material 3 surfaces, edge-to-edge insets, real tab/detail navigation, disconnected/empty live UI and debug-only Home/Now playing reference previews at 360dp and 393dp plus large text. Original artwork/vector resources, docs and LICENSE are unchanged; brother credit is retained and included in About.
+- Player controls model and report UI actions only. The live app has no active player or sample tracks. Drive connection is informational at M1: no OAuth, Google Drive requests, playback engine, backend, account data, or real music. Media3 and native authorization dependencies are deferred until their feature milestones.
+- Added least-privilege debug CI on main/PR using JDK 17, wrapper validation and the SDK packages listed in README.
+- Local checks used Temurin 17.0.21.1 and Android SDK Platform 36 / Build Tools 35.0.0. `:app:testDebugUnitTest`: three tests passed. `:app:assembleDebug` and `:app:assembleDebugAndroidTest`: both APKs built.
+- `:app:lintDebug` passed with 0 errors and 5 warnings: a newer Kotlin plugin is available, and four advisories concern the preserved v26 icon resources and master-mark vector. Android 13+ themed icons remain in the original v33 resources. All four M1 Gradle tasks passed together on the final run.
+- Instrumentation was compiled but not executed: no physical device was attached, hardware acceleration was unavailable, and the API 35 software emulator did not reach a usable boot state. Run `./gradlew :app:connectedDebugAndroidTest` on a supported emulator or device. Visual comparison and owner sign-off remain open.
