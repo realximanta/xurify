@@ -6,7 +6,7 @@ Xurify began with a simple idea from my brother — a personal space to enjoy hi
 
 ![Xurify waveform](branding/logo.svg)
 
-> Development status: specification and branding only. The Android app, OAuth setup, CI and APK have not yet been implemented or verified.
+> Development status: M1 Android foundation. The running app starts with a disconnected, empty library. Debug-only previews show the reference screens; Google Drive authorization, library scanning and audio playback are later milestones.
 
 Xurify is a native Android player for two intended users. It reads the selected user's own private Google Drive music folder and optionally plays local audio. No shared Xurify catalogue, backend, subscription, analytics or advertising.
 
@@ -25,3 +25,15 @@ Xurify is a native Android player for two intended users. It reads the selected 
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 The repo is currently public; the intended installation and OAuth audience are personal. Do not commit personal music, account identities, signing keys, access tokens or secrets. Retain the existing LICENSE. Do not imply that Xurify is affiliated with Spotify or Google.
+
+## Build the debug app
+
+Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0. Set `ANDROID_HOME` or let Android Studio generate the ignored `local.properties`. The app targets API 36 and supports API 26 and up. No Google console access, OAuth credentials or release keys are needed for M1.
+
+```sh
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+# With a supported Android emulator or device connected:
+./gradlew :app:connectedDebugAndroidTest
+```
+
+On Windows, use `gradlew.bat` in place of `./gradlew`. Open `XurifyPreviews.kt` with the debug build variant to compare the 360dp and 393dp screens against the [approved reference](branding/ui-reference.svg).
