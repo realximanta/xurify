@@ -3,6 +3,8 @@
 package com.xurify.music.playback
 
 import android.net.Uri
+import android.content.Context
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -31,9 +33,43 @@ internal object PlaybackBoundary {
         private set
     @Volatile var generation = 0L
         private set
+    @Volatile var accountBlocked = false
+        private set
+    @Volatile var accountGeneration = 0L
+        private set
+    private val gate = Any()
+    private var readers = 0
     var onBlock: (() -> Unit)? = null
-    fun block() { blocked = true; generation++; onBlock?.invoke() }
-    fun allow() { blocked = false }
+    var onAllow: (() -> Unit)? = null
+    var onSleep: ((Int, Boolean) -> Unit)? = null
+    var onClearCache: (() -> Unit)? = null
+    var onTrimCache: (() -> Unit)? = null
+    var onCacheUsage: (() -> Long)? = null
+    fun block(accountChange: Boolean = true) {
+        synchronized(gate) {
+            blocked = true
+            generation++
+            if (accountChange) { accountBlocked = true; accountGeneration++ }
+        }
+        onBlock?.invoke()
+    }
+    fun allow(expectedGeneration: Long? = null) {
+        val changed = synchronized(gate) {
+            if (expectedGeneration != null && expectedGeneration != generation) return@synchronized false
+            val wasBlocked = blocked
+            blocked = false
+            accountBlocked = false
+            wasBlocked
+        }
+        if (changed) onAllow?.invoke()
+    }
+    fun beginRead(): Long = synchronized(gate) {
+        if (blocked) throw PlaybackAccessException()
+        readers++
+        generation
+    }
+    fun endRead() = synchronized(gate) { check(readers > 0); readers-- }
+    fun idle(): Boolean = synchronized(gate) { readers == 0 }
 }
 
 internal fun playbackKey(account: String, file: String, revision: String?): String {
@@ -46,7 +82,7 @@ internal fun driveMediaUrl(file: String): String = "https://www.googleapis.com/d
     .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
 
 internal fun DriveTrack.mediaItem(): MediaItem {
-    val uri = Uri.Builder().scheme("xurify").authority("drive")
+    val uri = Uri.Builder().scheme("xurify").authority(if (accountKey == LOCAL_ACCOUNT) "local" else "drive")
         .appendPath(accountKey).appendPath(fileId).appendQueryParameter("revision", revision.orEmpty()).build()
     return MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setCustomCacheKey(playbackKey(accountKey, fileId, revision))
@@ -71,14 +107,17 @@ internal class DrivePlaybackAccess(
     private val dao: DriveDao,
     private val auth: GoogleDriveAuthorization,
     private val api: DriveApi,
+    private val forDownload: Boolean = false,
 ) {
     private val mutex = Mutex()
     @Volatile private var token: Pair<String, DriveToken>? = null
     private var generation = -1L
+    private fun blocked() = if (forDownload) PlaybackBoundary.accountBlocked else PlaybackBoundary.blocked
+    private fun currentGeneration() = if (forDownload) PlaybackBoundary.accountGeneration else PlaybackBoundary.generation
     fun clear() { token = null }
 
     suspend fun validate(spec: DataSpec): DriveAccount {
-        if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+        if (blocked()) throw PlaybackAccessException()
         val uri = spec.uri
         if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
             throw PlaybackAccessException()
@@ -86,14 +125,19 @@ internal class DrivePlaybackAccess(
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
         val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||
-            spec.key != playbackKey(key, file, track.revision) || PlaybackBoundary.blocked)
+            spec.key != playbackKey(key, file, track.revision) || blocked())
             throw PlaybackAccessException()
         return active
     }
 
+    suspend fun trackFor(spec: DataSpec): DriveTrack {
+        val account = validate(spec)
+        return dao.track(account.accountKey, spec.uri.pathSegments[1]) ?: throw PlaybackAccessException()
+    }
+
     suspend fun tokenFor(spec: DataSpec, rejected: DriveToken? = null): DriveToken = mutex.withLock {
         val account = validate(spec)
-        val currentGeneration = PlaybackBoundary.generation
+        val currentGeneration = currentGeneration()
         if (generation != currentGeneration) { token = null; generation = currentGeneration }
         val cached = token?.takeIf { it.first == account.accountKey }?.second
         if (cached != null && cached !== rejected) return@withLock cached
@@ -108,7 +152,7 @@ internal class DrivePlaybackAccess(
             }
             api.identity(fresh).verifyAccount(account.email, account.accountKey)
             validate(spec)
-            if (currentGeneration != PlaybackBoundary.generation) throw PlaybackAccessException()
+            if (currentGeneration != currentGeneration()) throw PlaybackAccessException()
             token = account.accountKey to fresh
             fresh
         } catch (e: DriveFailure) {
@@ -122,7 +166,7 @@ internal class DrivePlaybackAccess(
 }
 
 @UnstableApi
-internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataSource.Factory {
+internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, context: Context? = null): DataSource.Factory {
     val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
@@ -162,9 +206,53 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
     }
     val cached = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
     // Check account, current revision and membership even for a fully cached read.
-    return ResolvingDataSource.Factory(cached) { spec ->
+    val guardedCache = ResolvingDataSource.Factory(cached) { spec ->
         blockingAccess(10_000) { access.validate(spec) }
         spec
+    }
+    if (context == null) return guardedCache
+    return DataSource.Factory {
+        val fallback = guardedCache.createDataSource()
+        val local = FileDataSource()
+        object : DataSource by fallback {
+            private var delegate: DataSource = fallback
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                fallback.addTransferListener(transferListener)
+                local.addTransferListener(transferListener)
+            }
+            private var lease: Long? = null
+            override fun open(dataSpec: DataSpec): Long {
+                lease = PlaybackBoundary.beginRead()
+                try {
+                val uri = dataSpec.uri
+                val file = if (uri.scheme == "xurify" && uri.authority == "local") {
+                    if (uri.pathSegments.size != 2 || uri.pathSegments[0] != LOCAL_ACCOUNT ||
+                        uri.pathSegments[1] != uri.getQueryParameter("revision") ||
+                        dataSpec.key != playbackKey(LOCAL_ACCOUNT, uri.pathSegments[1], uri.pathSegments[1]))
+                        throw PlaybackAccessException()
+                    LocalMusic.file(context, uri.pathSegments[1]) ?: throw PlaybackAccessException()
+                } else {
+                    val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
+                    OfflineDownloads.valid(context, track)
+                }
+                delegate = if (file != null) local else fallback
+                return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
+                } catch (e: Throwable) {
+                    try { close() } catch (_: Exception) { /* preserve original failure */ }
+                    throw e
+                }
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (PlaybackBoundary.blocked || lease != PlaybackBoundary.generation) throw PlaybackAccessException()
+                return delegate.read(buffer, offset, length)
+            }
+            override fun getUri(): Uri? = delegate.uri
+            override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+            override fun close() {
+                if (lease == null) return
+                try { delegate.close() } finally { lease = null; PlaybackBoundary.endRead() }
+            }
+        }
     }
 }
 

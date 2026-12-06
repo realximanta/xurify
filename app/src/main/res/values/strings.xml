@@ -26,7 +26,7 @@
     <string name="drive_connect">Connect Google Drive</string>
     <string name="drive_switch">Switch Google account</string>
     <string name="drive_disconnect">Disconnect</string>
-    <string name="drive_confirm_disconnect">Disconnect this account and remove its cached library from this device? Your Drive files will not change.</string>
+    <string name="drive_confirm_disconnect">Disconnect this account and remove its library, playlists, favourites, history, downloads and saved queue? The shared streaming cache will also be cleared. Imported local audio and original Drive files will not change.</string>
     <string name="drive_cancel">Cancel</string>
     <string name="drive_reauthorize">Reconnect Google Drive</string>
     <string name="drive_saved">Saved account · not yet connected</string>

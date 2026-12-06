@@ -1,6 +1,11 @@
 package com.xurify.music.drive
 
 import com.xurify.music.playback.PlaybackBoundary
+import com.xurify.music.playback.OfflineDownloads
+import com.xurify.music.playback.playbackKey
+import com.xurify.music.playback.clearStreamingCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -43,6 +48,7 @@ internal class DriveViewModel(
     private val api: DriveApi,
     private val dao: DriveDao,
     private val libraryDao: LibraryDao,
+    private val context: Context,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DriveUiState())
     val state = mutableState.asStateFlow()
@@ -74,6 +80,7 @@ internal class DriveViewModel(
         run(DriveWork.Loading) {
             val saved = dao.active() ?: return@run
             load(saved, DriveStatus.Cached)
+            AutoSync.schedule(context, saved)
             acquire(saved)
         }
     }
@@ -81,6 +88,13 @@ internal class DriveViewModel(
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
         PlaybackBoundary.block()
+        try {
+            state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false); AutoSync.stop(context, it.accountKey) }
+        } catch (_: Exception) {
+            PlaybackBoundary.allow()
+            mutableState.update { it.copy(error = DriveIssue.Local) }
+            return null
+        }
         session = null
         mutableState.update {
             it.copy(work = DriveWork.Picking, error = null, cancelled = false, tracks = emptyList(), path = emptyList(),
@@ -154,6 +168,7 @@ internal class DriveViewModel(
         }
         val account = dao.activate(identity)
         load(account, DriveStatus.Connected)
+        AutoSync.schedule(context, account)
         session = account.accountKey to token
         PlaybackBoundary.allow()
     }
@@ -245,6 +260,7 @@ internal class DriveViewModel(
             // Replace only once every page has succeeded. A failed scan leaves the old snapshot intact.
             val updated = dao.replace(account.accountKey, verifiedRoot, tracks, System.currentTimeMillis())
             load(updated, DriveStatus.Connected)
+            AutoSync.schedule(context, updated)
         }
     }
 
@@ -258,7 +274,23 @@ internal class DriveViewModel(
         run(DriveWork.Disconnecting) {
             PlaybackBoundary.block()
             session = null
+            withContext(Dispatchers.IO) {
+                AutoSync.stop(context, account.accountKey)
+                OfflineDownloads.stopAccount(context, account.accountKey, true)
+                context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
+                    .remove(playbackKey(account.accountKey, "queue", null)).commit()
+                val resume = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE).edit()
+                dao.tracks(account.accountKey).forEach { track ->
+                    val id = android.net.Uri.Builder().scheme("xurify").authority("drive")
+                        .appendPath(track.accountKey).appendPath(track.fileId)
+                        .appendQueryParameter("revision", track.revision.orEmpty()).build().toString()
+                    resume.remove(playbackKey(id, "", null))
+                }
+                resume.commit()
+            }
+            clearStreamingCache(context)
             dao.removeAccount(account.accountKey)
+            PlaybackBoundary.allow()
             mutableState.value = DriveUiState(work = DriveWork.Disconnecting)
             try {
                 auth.revoke(account.email)
@@ -281,9 +313,11 @@ internal class DriveViewModel(
                 DriveStatus.Reauthorize
             } else DriveStatus.Cached
             load(saved, status, showTracks = issue != DriveIssue.WrongAccount)
+            if (issue != DriveIssue.WrongAccount) AutoSync.schedule(context, saved)
             if (issue != DriveIssue.WrongAccount) PlaybackBoundary.allow()
         } else {
             mutableState.update { DriveUiState(work = it.work) }
+            PlaybackBoundary.allow()
         }
         mutableState.update { it.copy(error = issue, cancelled = issue == null) }
     }
@@ -291,6 +325,11 @@ internal class DriveViewModel(
     private suspend fun load(account: DriveAccount, status: DriveStatus, showTracks: Boolean = true) {
         val tracks = if (showTracks) dao.tracks(account.accountKey) else emptyList()
         mutableState.update { DriveUiState(account = account, status = status, work = it.work, tracks = tracks) }
+        if (showTracks && !PlaybackBoundary.accountBlocked) viewModelScope.launch {
+            try { OfflineDownloads.reconcile(context, tracks) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* pending jobs can be retried from Downloads */ }
+        }
     }
 
     private fun run(work: DriveWork, previous: DriveWork? = null, operation: suspend () -> Unit) {
@@ -331,7 +370,7 @@ internal class DriveViewModel(
         fun factory(context: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val db = DriveLibraryDb.open(context)
-                DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), db.drive(), db.library())
+                DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), db.drive(), db.library(), context.applicationContext)
             }
         }
     }
@@ -345,5 +384,5 @@ private fun Exception.asIssue(): DriveIssue = when (this) {
 
 internal fun DriveUiState.libraryKey(): String? =
     if (error == DriveIssue.WrongAccount || work in setOf(DriveWork.Picking, DriveWork.Authorizing,
-            DriveWork.WaitingConsent, DriveWork.Disconnecting, DriveWork.Loading)) null
+            DriveWork.WaitingConsent, DriveWork.Disconnecting)) null
     else account?.accountKey

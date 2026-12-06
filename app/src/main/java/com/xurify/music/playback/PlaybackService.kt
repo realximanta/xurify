@@ -16,7 +16,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -26,13 +25,13 @@ import com.xurify.music.MainActivity
 import com.xurify.music.drive.DriveApi
 import com.xurify.music.drive.DriveLibraryDb
 import com.xurify.music.drive.GoogleDriveAuthorization
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import android.os.SystemClock
 
 internal const val STREAM_CACHE_BYTES = 128L * 1024 * 1024
 
@@ -43,23 +42,35 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var recordedMediaId: String? = null
+    private var restoring = false
+    private var sleepDeadline = 0L
+    private var sleepAtEnd = false
+    private val sleepCheck = object : Runnable {
+        override fun run() {
+            if (sleepExpired(sleepDeadline, SystemClock.elapsedRealtime())) {
+                player.pause(); sleepDeadline = 0
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val save = object : Runnable {
         override fun run() {
             savePosition()
+            saveQueue()
             handler.postDelayed(this, 5_000)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        cache = SimpleCache(File(cacheDir, "drive-stream-v1"),
-            LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES), StandaloneDatabaseProvider(this))
+        val evictor = ConfigurableCacheEvictor { cacheLimit(this) }
+        cache = SimpleCache(streamDirectory(this), evictor, StandaloneDatabaseProvider(this))
         val db = DriveLibraryDb.open(this)
         val library = db.library()
         val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi())
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache, this))
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(3) {
                     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                         val error = loadErrorInfo.exception
@@ -76,8 +87,24 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && sleepAtEnd && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    sleepAtEnd = false
+                    player.setPauseAtEndOfMediaItems(false)
+                }
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
-                if (PlaybackBoundary.blocked) return
+                if (PlaybackBoundary.blocked || restoring) return
+                if (sleepAtEnd && player.playbackState == Player.STATE_ENDED) {
+                    sleepAtEnd = false
+                    this@PlaybackService.player.setPauseAtEndOfMediaItems(false)
+                }
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
+                    events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                    events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                    events.contains(Player.EVENT_REPEAT_MODE_CHANGED) ||
+                    events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) saveQueue()
                 val id = player.currentMediaItem?.mediaId ?: run { recordedMediaId = null; return }
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) recordedMediaId = null
                 val record = player.isPlaying && recordedMediaId != id
@@ -121,7 +148,8 @@ class PlaybackService : MediaSessionService() {
                     // MediaController can send items without LocalConfiguration across the session boundary.
                     val items = mediaItems.mapNotNull { item ->
                         val uri = Uri.parse(item.mediaId)
-                        if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
+                        if (uri.scheme != "xurify" || uri.authority !in setOf("drive", "local") || uri.pathSegments.size != 2 ||
+                            (uri.authority == "local" && uri.pathSegments[0] != LOCAL_ACCOUNT))
                             null
                         else item.buildUpon().setUri(uri).setCustomCacheKey(
                             playbackKey(uri.pathSegments[0], uri.pathSegments[1], uri.getQueryParameter("revision"))
@@ -144,10 +172,69 @@ class PlaybackService : MediaSessionService() {
             access.clear()
             recordedMediaId = null
             savePosition()
+            saveQueue(allowBlocked = true)
+            sleepAtEnd = false
+            sleepDeadline = 0
+            player.setPauseAtEndOfMediaItems(false)
             player.stop()
             player.clearMediaItems()
         }
+        PlaybackBoundary.onAllow = { restoreQueue(db) }
+        PlaybackBoundary.onClearCache = {
+            cache.keys.toList().forEach { cache.removeResource(it) }
+            check(cache.cacheSpace == 0L)
+        }
+        PlaybackBoundary.onTrimCache = { evictor.trim(cache) }
+        PlaybackBoundary.onCacheUsage = { cache.cacheSpace }
+        PlaybackBoundary.onSleep = { minutes, end ->
+            sleepAtEnd = end
+            player.setPauseAtEndOfMediaItems(end)
+            sleepDeadline = computeSleepDeadline(SystemClock.elapsedRealtime(), minutes)
+        }
         handler.post(save)
+        handler.post(sleepCheck)
+        restoreQueue(db)
+    }
+
+    private fun queuePrefs() = getSharedPreferences("playback-queue", MODE_PRIVATE)
+
+    private fun saveQueue(allowBlocked: Boolean = false) {
+        if ((!allowBlocked && PlaybackBoundary.blocked) || restoring || player.mediaItemCount == 0) return
+        val current = player.currentMediaItem ?: return
+        val uri = Uri.parse(current.mediaId)
+        val key = uri.pathSegments.firstOrNull() ?: return
+        val ids = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+        val snapshot = PlaybackSnapshot(ids, current.mediaId, player.currentPosition.coerceAtLeast(0),
+            player.shuffleModeEnabled, player.repeatMode)
+        queuePrefs().edit().putString("last-source", if (key == LOCAL_ACCOUNT) "local" else "drive")
+            .putString(playbackKey(key, "queue", null), snapshot.encode()).apply()
+    }
+
+    private fun restoreQueue(db: DriveLibraryDb) {
+        val generation = PlaybackBoundary.generation
+        libraryScope.launch {
+            try {
+                val local = queuePrefs().getString("last-source", "drive") == "local"
+                val key = if (local) LOCAL_ACCOUNT else db.drive().active()?.accountKey ?: return@launch
+                val raw = queuePrefs().getString(playbackKey(key, "queue", null), null) ?: return@launch
+                val snapshot = PlaybackSnapshot.decode(raw) ?: return@launch
+                val tracks = if (local) kotlinx.coroutines.withContext(Dispatchers.IO) { LocalMusic.tracks(this@PlaybackService) }
+                    else db.drive().tracks(key)
+                val available = tracks.map { it.mediaItem() }.associateBy { it.mediaId }
+                val (items, index) = snapshot.resolve(available) ?: return@launch
+                if (player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
+                    generation != PlaybackBoundary.generation || (!local && db.drive().active()?.accountKey != key)) return@launch
+                restoring = true
+                try {
+                    player.playWhenReady = false
+                    player.setMediaItems(items, index, snapshot.position)
+                    player.shuffleModeEnabled = snapshot.shuffle
+                    player.repeatMode = snapshot.repeat
+                    // Do not prepare or contact Drive until a deliberate play request.
+                } finally { restoring = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* corrupt snapshot is ignored */ }
+        }
     }
 
     private fun storePosition(id: String, position: Long) {
@@ -164,6 +251,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackBoundary.onBlock = null
+        PlaybackBoundary.onAllow = null
+        PlaybackBoundary.onSleep = null
+        PlaybackBoundary.onClearCache = null
+        PlaybackBoundary.onTrimCache = null
+        PlaybackBoundary.onCacheUsage = null
+        handler.removeCallbacks(sleepCheck)
+        saveQueue()
         libraryScope.cancel()
         handler.removeCallbacks(save)
         savePosition()

@@ -49,6 +49,8 @@ internal data class DriveFile(
     val trashed: Boolean,
 )
 
+internal data class DriveMediaRevision(val revision: String?, val bytes: Long?, val md5: String?)
+
 internal data class DrivePage(val files: List<DriveFile>, val next: String?)
 internal interface DriveDirectory {
     suspend fun page(parent: String, next: String?, foldersOnly: Boolean): DrivePage
@@ -76,6 +78,15 @@ internal class DriveApi(
     ) {
         if (it.getString("mimeType") != FOLDER_MIME || it.optBoolean("trashed")) throw DriveFailure(DriveIssue.Missing)
         DriveFolder(it.getString("id").nonBlank(), it.getString("name"))
+    }
+
+    suspend fun mediaRevision(token: DriveToken, id: String): DriveMediaRevision = get(
+        token, listOf("files", id), mapOf("fields" to "id,size,version,modifiedTime,md5Checksum,trashed,capabilities(canDownload)"),
+    ) {
+        if (it.optBoolean("trashed") || it.optJSONObject("capabilities")?.optBoolean("canDownload") != true)
+            throw DriveFailure(DriveIssue.Missing)
+        DriveMediaRevision(it.optional("version") ?: it.optional("modifiedTime") ?: it.optional("md5Checksum"),
+            it.optional("size")?.toLongOrNull(), it.optional("md5Checksum"))
     }
 
     suspend fun page(token: DriveToken, parent: String, next: String?, foldersOnly: Boolean): DrivePage {

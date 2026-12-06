@@ -353,6 +353,7 @@ internal fun TrackOptionsDialog(track: DriveTrack, library: LibrarySnapshot, edi
                     TextButton(onClick = { edit { toggleFavourite(key, track.fileId) }; close() }) {
                         Text(stringResource(if (track.fileId in library.favourites) R.string.library_unfavourite else R.string.favourite))
                     }
+                    DownloadControls(track)
                     Text(stringResource(R.string.library_add_to_playlist), style = MaterialTheme.typography.titleMedium)
                 }
                 items(library.playlists, key = { it.id }) { playlist ->
