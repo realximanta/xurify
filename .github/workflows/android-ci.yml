@@ -35,6 +35,8 @@ jobs:
           ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Export Room v2 compiler schema
         run: |
+          # KSP cache hits do not restore the external schema directory.
+          ./gradlew --no-daemon --no-build-cache --rerun-tasks :app:kspDebugKotlin
           schema=app/schemas/com.xurify.music.drive.DriveLibraryDb/2.json
           test -s "$schema"
           # Capture compiler output for review and commit; never synthesize schema JSON.
