@@ -69,12 +69,12 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         cache = SimpleCache(File(cacheDir, "drive-stream-v1"),
-            LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES), StandaloneDatabaseProvider(this))
+            LeastRecentlyUsedCacheEvictor(OfflineDownloads.settings(this).getLong("cacheBytes", STREAM_CACHE_BYTES)), StandaloneDatabaseProvider(this))
         val db = DriveLibraryDb.open(this)
         val library = db.library()
         val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi())
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache, this))
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(3) {
                     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                         val error = loadErrorInfo.exception
@@ -174,6 +174,9 @@ class PlaybackService : MediaSessionService() {
             player.stop()
             player.clearMediaItems()
         }
+        PlaybackBoundary.onClearCache = {
+            cache.keys.toList().forEach { cache.removeResource(it) }
+        }
         PlaybackBoundary.onSleep = { minutes, end ->
             sleepAtEnd = end
             sleepDeadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0
@@ -239,6 +242,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         PlaybackBoundary.onBlock = null
         PlaybackBoundary.onSleep = null
+        PlaybackBoundary.onClearCache = null
         handler.removeCallbacks(sleepCheck)
         saveQueue()
         libraryScope.cancel()
