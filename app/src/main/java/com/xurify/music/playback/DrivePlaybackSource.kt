@@ -50,7 +50,7 @@ internal fun DriveTrack.mediaItem(): MediaItem {
         .appendPath(accountKey).appendPath(fileId).appendQueryParameter("revision", revision.orEmpty()).build()
     return MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setCustomCacheKey(playbackKey(accountKey, fileId, revision))
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build()
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build()).build()
 }
 
 internal class PlaybackAuthorizationException : IOException("Reconnect Google Drive to resume playback")
@@ -84,7 +84,7 @@ internal class DrivePlaybackAccess(
             throw PlaybackAccessException()
         val (key, file) = uri.pathSegments
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
-        val track = dao.tracks(key).firstOrNull { it.fileId == file } ?: throw PlaybackAccessException()
+        val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||
             spec.key != playbackKey(key, file, track.revision) || PlaybackBoundary.blocked)
             throw PlaybackAccessException()

@@ -12,6 +12,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(tableName = "drive_accounts")
 internal data class DriveAccount(
@@ -40,6 +42,8 @@ internal data class DriveTrack(
     val mime: String,
     val bytes: Long?,
     val revision: String?,
+    val artist: String? = null,
+    val album: String? = null,
 )
 
 @Entity(
@@ -64,6 +68,9 @@ internal abstract class DriveDao {
 
     @Query("SELECT * FROM drive_tracks WHERE accountKey = :key ORDER BY title COLLATE NOCASE, fileId")
     abstract suspend fun tracks(key: String): List<DriveTrack>
+
+    @Query("SELECT * FROM drive_tracks WHERE accountKey = :key AND fileId = :file")
+    abstract suspend fun track(key: String, file: String): DriveTrack?
 
     @Upsert protected abstract suspend fun putAccount(account: DriveAccount)
     @Upsert protected abstract suspend fun putActive(active: ActiveDrive)
@@ -93,24 +100,43 @@ internal abstract class DriveDao {
         val current = active()?.takeIf { it.accountKey == key } ?: throw DriveFailure(DriveIssue.WrongAccount)
         check(tracks.all { it.accountKey == key })
         val updated = current.copy(rootId = folder.id, rootName = folder.name, lastSyncMillis = timestamp)
+        val previous = this.tracks(key).associateBy { it.fileId }
+        val updatedTracks = tracks.map { row ->
+            val old = previous[row.fileId]?.takeIf { it.revision == row.revision }
+            row.copy(artist = old?.artist, album = old?.album)
+        }
         removeTracks(key)
-        putTracks(tracks)
+        putTracks(updatedTracks)
         putAccount(updated)
         return updated
     }
 }
 
-@Database(entities = [DriveAccount::class, DriveTrack::class, ActiveDrive::class], version = 1, exportSchema = true)
+@Database(entities = [DriveAccount::class, DriveTrack::class, ActiveDrive::class, LibraryPlaylist::class, PlaylistTrack::class,
+    LibraryFavourite::class, LibraryHistory::class], version = 2, exportSchema = true)
 internal abstract class DriveLibraryDb : RoomDatabase() {
     abstract fun drive(): DriveDao
+    abstract fun library(): LibraryDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE drive_tracks ADD COLUMN artist TEXT")
+                db.execSQL("ALTER TABLE drive_tracks ADD COLUMN album TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS library_playlists (accountKey TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(accountKey, id), FOREIGN KEY(accountKey) REFERENCES drive_accounts(accountKey) ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS library_playlist_tracks (accountKey TEXT NOT NULL, playlistId TEXT NOT NULL, fileId TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(accountKey, playlistId, fileId), FOREIGN KEY(accountKey, playlistId) REFERENCES library_playlists(accountKey, id) ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS library_favourites (accountKey TEXT NOT NULL, fileId TEXT NOT NULL, PRIMARY KEY(accountKey, fileId), FOREIGN KEY(accountKey) REFERENCES drive_accounts(accountKey) ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS library_history (accountKey TEXT NOT NULL, fileId TEXT NOT NULL, playedAt INTEGER NOT NULL, id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(accountKey) REFERENCES drive_accounts(accountKey) ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_library_history_accountKey_playedAt ON library_history(accountKey, playedAt)")
+            }
+        }
+
         @Volatile private var instance: DriveLibraryDb? = null
 
         fun open(context: Context): DriveLibraryDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, DriveLibraryDb::class.java, "xurify-drive.db",
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }
