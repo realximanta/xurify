@@ -36,6 +36,7 @@ internal object OfflineDownloads {
     private fun target(context: Context, track: DriveTrack) = File(dir(context, track.accountKey), id(track) + ".audio")
 
     fun valid(context: Context, track: DriveTrack): File? = synchronized(lock) {
+        if (AccountErasure.isPending(context, track.accountKey)) return@synchronized null
         val file = target(context, track)
         val size = track.bytes ?: return@synchronized null
         file.takeIf { size > 0 && it.isFile && it.length() == size &&
@@ -50,7 +51,7 @@ internal object OfflineDownloads {
     }
 
     fun enqueue(context: Context, track: DriveTrack, replace: Boolean = false) = synchronized(lock) {
-        if (PlaybackBoundary.accountBlocked || track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
+        if (PlaybackBoundary.accountBlocked || AccountErasure.isPending(context, track.accountKey) || track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
         val key = id(track)
         if (!replace && prefs(context).getString(key + ".state", "") in setOf("Queued", "Downloading")) return@synchronized
         transfers.remove(key)?.call?.cancel()
@@ -81,7 +82,7 @@ internal object OfflineDownloads {
         dir(context, track.accountKey).listFiles()?.filter { it.name.startsWith(key + ".") }?.forEach { it.delete() }
     }
 
-    fun stopAccount(context: Context, account: String, erase: Boolean) = synchronized(lock) {
+    fun stopAccount(context: Context, account: String, erase: Boolean): Operation = synchronized(lock) {
         val tag = accountTag(account)
         transfers.values.filter { it.owner == tag }.forEach { it.call.cancel() }
         transfers.entries.removeAll { it.value.owner == tag }
@@ -94,11 +95,12 @@ internal object OfflineDownloads {
             else if (p.getString(key + ".state", "") != "Complete") edit.putString(key + ".state", "Cancelled").putLong(key + ".bytes", 0)
         }
         check(edit.commit())
-        WorkManager.getInstance(context).cancelAllWorkByTag(tag)
+        val cancellation = WorkManager.getInstance(context).cancelAllWorkByTag(tag)
         if (erase) {
             val folder = dir(context, account)
             check(!folder.exists() || folder.deleteRecursively())
         } else dir(context, account).listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+        cancellation
     }
 
     // Reconcile the tiny process-death gap between metadata commit and WorkManager enqueue.
@@ -148,7 +150,8 @@ internal object OfflineDownloads {
     }
 
     internal fun current(context: Context, track: DriveTrack, job: UUID): Boolean = synchronized(lock) {
-        prefs(context).getString(id(track) + ".job", null) == job.toString()
+        !AccountErasure.isPending(context, track.accountKey) &&
+            prefs(context).getString(id(track) + ".job", null) == job.toString()
     }
 
     internal fun progress(context: Context, track: DriveTrack, job: UUID, state: String, bytes: Long): Boolean = synchronized(lock) {
@@ -190,7 +193,8 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             dao.track(key, file)?.let { it.revision.orEmpty() == revision } == true && store.current(applicationContext, track, id)
         if (!allowed()) return@withContext Result.failure()
         val api = DriveApi()
-        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api, forDownload = true)
+        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api, forDownload = true,
+            erasing = { AccountErasure.isPending(applicationContext, it) })
         val spec = DataSpec.Builder().setUri(Uri.parse(track.mediaItem().mediaId))
             .setKey(playbackKey(key, file, track.revision)).build()
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)

@@ -2,11 +2,7 @@ package com.xurify.music.drive
 
 import com.xurify.music.playback.PlaybackBoundary
 import com.xurify.music.playback.OfflineDownloads
-import com.xurify.music.playback.playbackKey
-import com.xurify.music.playback.ResumePositions
-import com.xurify.music.playback.clearStreamingCache
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.xurify.music.playback.AccountErasure
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -79,6 +75,7 @@ internal class DriveViewModel(
 
     init {
         run(DriveWork.Loading) {
+            AccountErasure.pending(context)?.let { finishErasure(it) }
             val saved = dao.active() ?: return@run
             load(saved, DriveStatus.Cached)
             AutoSync.schedule(context, saved)
@@ -88,6 +85,10 @@ internal class DriveViewModel(
 
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
+        AccountErasure.pending(context)?.let { pending ->
+            run(DriveWork.Disconnecting) { finishErasure(pending) }
+            return null
+        }
         PlaybackBoundary.block()
         try {
             state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false); AutoSync.stop(context, it.accountKey) }
@@ -117,6 +118,7 @@ internal class DriveViewModel(
     }
 
     fun reauthorize() {
+        if (AccountErasure.pending(context) != null) return
         val account = state.value.account ?: return
         authorize(Attempt(account.email, account.accountKey))
     }
@@ -275,24 +277,27 @@ internal class DriveViewModel(
         run(DriveWork.Disconnecting) {
             PlaybackBoundary.block()
             session = null
-            withContext(Dispatchers.IO) {
-                AutoSync.stop(context, account.accountKey)
-                OfflineDownloads.stopAccount(context, account.accountKey, true)
-                check(context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
-                    .remove(playbackKey(account.accountKey, "queue", null)).commit())
-                ResumePositions.erase(context, account.accountKey)
-            }
-            clearStreamingCache(context)
-            dao.removeAccount(account.accountKey)
-            PlaybackBoundary.allow()
-            mutableState.value = DriveUiState(work = DriveWork.Disconnecting)
-            try {
-                auth.revoke(account.email)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                mutableState.update { it.copy(error = DriveIssue.Revocation) }
-            }
+            AccountErasure.begin(context, account.accountKey, account.email)
+            finishErasure(checkNotNull(AccountErasure.pending(context)))
         }
+    }
+
+    private suspend fun finishErasure(pending: AccountErasure.Pending) {
+        if (!PlaybackBoundary.accountBlocked) PlaybackBoundary.block()
+        session = null
+        mutableState.update { DriveUiState(work = it.work) }
+        AccountErasure.eraseLocal(context, dao, pending.key)
+        var revocationFailed = false
+        try {
+            val email = pending.email ?: throw DriveFailure(DriveIssue.Revocation)
+            auth.revoke(email)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            revocationFailed = true
+        }
+        AccountErasure.complete(context, pending.key)
+        PlaybackBoundary.allow()
+        if (revocationFailed) mutableState.update { it.copy(error = DriveIssue.Revocation) }
     }
 
     private fun recoverInteractive(issue: DriveIssue?) {

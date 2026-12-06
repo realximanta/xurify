@@ -13,7 +13,8 @@ expected = {
     "com.xurify.music.playback.OfflinePersistenceTest": {
         "atomicPublicationCancellationAndOfflineReadsAreAccountScoped",
         "cacheEvictsSpansWhenConfiguredLimitShrinks",
-        "resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts"},
+        "resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts",
+        "deletionJournalInvalidatesWorkerBeforeAndAfterCleanup"},
     "com.xurify.music.playback.PlaybackDataSourceTest": {
         "media3SendsRangeAndPreservesRequestedBytes"},
     "com.xurify.music.ui.XurifyAppTest": {

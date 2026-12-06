@@ -112,6 +112,29 @@ class OfflinePersistenceTest {
         }
     }
 
+    @Test fun deletionJournalInvalidatesWorkerBeforeAndAfterCleanup() {
+        val key = "erase-" + UUID.randomUUID()
+        val track = DriveTrack(key, "same", "Fixture", "audio/mpeg", 4, "v1")
+        val job = register(track)
+        val partial = OfflineDownloads.openPartial(context, track, job)
+        partial.second.use { it.write(byteArrayOf(1, 2, 3, 4)) }
+        try {
+            assertTrue(OfflineDownloads.current(context, track, job))
+            AccountErasure.begin(context, key, "fixture@example.test")
+            assertEquals(key, AccountErasure.pending(context)?.key)
+            assertFalse(OfflineDownloads.current(context, track, job))
+            assertFalse(OfflineDownloads.publish(context, track, job, partial.first))
+            OfflineDownloads.stopAccount(context, key, true)
+            assertFalse(partial.first.exists())
+            AccountErasure.complete(context, key)
+            assertNull(AccountErasure.pending(context))
+            assertFalse(OfflineDownloads.current(context, track, job))
+        } finally {
+            OfflineDownloads.stopAccount(context, key, true)
+            if (AccountErasure.isPending(context, key)) AccountErasure.complete(context, key)
+        }
+    }
+
     @Test fun cacheEvictsSpansWhenConfiguredLimitShrinks() {
         var limit = 16L
         val evictor = ConfigurableCacheEvictor { limit }

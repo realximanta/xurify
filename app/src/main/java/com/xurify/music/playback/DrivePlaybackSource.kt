@@ -111,6 +111,7 @@ internal class DrivePlaybackAccess(
     private val auth: GoogleDriveAuthorization,
     private val api: DriveApi,
     private val forDownload: Boolean = false,
+    private val erasing: (String) -> Boolean = { false },
 ) {
     private val mutex = Mutex()
     @Volatile private var token: Pair<String, DriveToken>? = null
@@ -121,15 +122,17 @@ internal class DrivePlaybackAccess(
 
     suspend fun validate(spec: DataSpec): DriveAccount {
         if (blocked()) throw PlaybackAccessException()
+        val openedGeneration = currentGeneration()
         val uri = spec.uri
         if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
             throw PlaybackAccessException()
         val (key, file) = uri.pathSegments
-        if (file.isBlank() || file == "." || file == "..") throw PlaybackAccessException()
+        if (file.isBlank() || file == "." || file == ".." || erasing(key)) throw PlaybackAccessException()
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
         val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||
-            spec.key != playbackKey(key, file, track.revision) || blocked())
+            spec.key != playbackKey(key, file, track.revision) || blocked() || erasing(key) ||
+            openedGeneration != currentGeneration())
             throw PlaybackAccessException()
         return active
     }

@@ -2,6 +2,9 @@ package com.xurify.music.drive
 
 import android.content.Context
 import androidx.work.*
+import androidx.room.withTransaction
+import com.xurify.music.playback.AccountErasure
+import java.util.UUID
 import com.xurify.music.playback.OfflineDownloads
 import com.xurify.music.playback.PlaybackBoundary
 import com.xurify.music.playback.playbackKey
@@ -12,20 +15,27 @@ import kotlinx.coroutines.ensureActive
 
 internal object AutoSync {
     private fun name(key: String) = "sync-" + playbackKey(key, "", null)
-    fun stop(context: Context, key: String) {
-        WorkManager.getInstance(context).cancelUniqueWork(name(key))
+    private fun epochs(context: Context) = context.getSharedPreferences("sync-epochs", Context.MODE_PRIVATE)
+    internal fun isCurrent(context: Context, key: String, epoch: String): Boolean =
+        !AccountErasure.isPending(context, key) && epochs(context).getString(name(key), null) == epoch
+
+    fun stop(context: Context, key: String): Operation {
+        check(epochs(context).edit().remove(name(key)).commit())
+        return WorkManager.getInstance(context).cancelUniqueWork(name(key))
     }
     fun schedule(context: Context, account: DriveAccount) {
         val root = account.rootId
         val prefs = OfflineDownloads.settings(context)
-        if (root == null || !prefs.getBoolean("autoSync", false)) {
+        if (root == null || !prefs.getBoolean("autoSync", false) || AccountErasure.isPending(context, account.accountKey)) {
             stop(context, account.accountKey)
             return
         }
+        val epoch = UUID.randomUUID().toString()
+        check(epochs(context).edit().putString(name(account.accountKey), epoch).commit())
         val job = PeriodicWorkRequestBuilder<LibrarySyncWorker>(12, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(
                 if (prefs.getBoolean("wifi", true)) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
-            .setInputData(workDataOf("account" to account.accountKey, "root" to root)).build()
+            .setInputData(workDataOf("account" to account.accountKey, "root" to root, "epoch" to epoch)).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(name(account.accountKey), ExistingPeriodicWorkPolicy.UPDATE, job)
     }
 }
@@ -34,7 +44,10 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val key = inputData.getString("account") ?: return Result.failure()
         val root = inputData.getString("root") ?: return Result.failure()
-        val dao = DriveLibraryDb.open(applicationContext).drive()
+        val epoch = inputData.getString("epoch") ?: return Result.success()
+        if (!AutoSync.isCurrent(applicationContext, key, epoch)) return Result.success()
+        val db = DriveLibraryDb.open(applicationContext)
+        val dao = db.drive()
         val account = dao.active()?.takeIf { it.accountKey == key && it.rootId == root } ?: return Result.success()
         if (!OfflineDownloads.settings(applicationContext).getBoolean("autoSync", false)) return Result.success()
         val generation = PlaybackBoundary.accountGeneration
@@ -43,6 +56,7 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         suspend fun verifyCurrent() {
             currentCoroutineContext().ensureActive()
             if (isStopped || PlaybackBoundary.accountBlocked || generation != PlaybackBoundary.accountGeneration ||
+                !AutoSync.isCurrent(applicationContext, key, epoch) ||
                 dao.active()?.let { it.accountKey == key && it.rootId == root } != true ||
                 !OfflineDownloads.settings(applicationContext).getBoolean("autoSync", false)) throw CancellationException()
         }
@@ -69,8 +83,10 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
                     request { api.page(it, parent, next, foldersOnly) }
             }).scan(root).map { DriveTrack(key, it.id, fileTitle(it.name), it.mime, it.bytes, it.revision) }
             if (tracks.isEmpty()) request { api.folder(it, root) }
-            verifyCurrent()
-            dao.replaceIfRoot(key, root, folder, tracks, System.currentTimeMillis())
+            db.withTransaction {
+                verifyCurrent()
+                dao.replaceIfRoot(key, root, folder, tracks, System.currentTimeMillis())
+            }
             Result.success()
         } catch (e: CancellationException) { throw e }
         catch (e: DriveFailure) {
