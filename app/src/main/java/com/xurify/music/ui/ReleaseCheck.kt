@@ -29,7 +29,7 @@ internal fun newestApkRelease(data: JSONArray, current: String): AvailableReleas
         val release = data.optJSONObject(i) ?: return@mapNotNull null
         if (release.optBoolean("draft", true) || release.optBoolean("prerelease", true)) return@mapNotNull null
         val tag = release.optString("tag_name")
-        if (!tag.startsWith("v")) return@mapNotNull null
+        if (!tag.startsWith("v") || tag == "v1.0.0") return@mapNotNull null
         val version = releaseVersion(tag)?.takeIf { it > installed } ?: return@mapNotNull null
         val assets = release.optJSONArray("assets") ?: return@mapNotNull null
         val valid = (0 until assets.length()).any { j ->

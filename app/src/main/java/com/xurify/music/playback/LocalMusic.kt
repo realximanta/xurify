@@ -31,7 +31,7 @@ internal object LocalMusic {
         }.getOrNull()
     }.sortedBy { it.title.lowercase() }
 
-    suspend fun import(context: Context, uri: Uri) {
+    suspend fun importAudio(context: Context, uri: Uri) {
         val resolver = context.contentResolver
         require(uri.scheme == "content")
         val mime = resolver.getType(uri).orEmpty()

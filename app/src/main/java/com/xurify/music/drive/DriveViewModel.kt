@@ -3,6 +3,7 @@ package com.xurify.music.drive
 import com.xurify.music.playback.PlaybackBoundary
 import com.xurify.music.playback.OfflineDownloads
 import com.xurify.music.playback.playbackKey
+import com.xurify.music.playback.clearStreamingCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.app.PendingIntent
@@ -281,8 +282,9 @@ internal class DriveViewModel(
                 }
                 resume.commit()
             }
-            PlaybackBoundary.onClearCache?.invoke()
+            clearStreamingCache(context)
             dao.removeAccount(account.accountKey)
+            PlaybackBoundary.allow()
             mutableState.value = DriveUiState(work = DriveWork.Disconnecting)
             try {
                 auth.revoke(account.email)
@@ -309,6 +311,7 @@ internal class DriveViewModel(
             if (issue != DriveIssue.WrongAccount) PlaybackBoundary.allow()
         } else {
             mutableState.update { DriveUiState(work = it.work) }
+            PlaybackBoundary.allow()
         }
         mutableState.update { it.copy(error = issue, cancelled = issue == null) }
     }
@@ -370,5 +373,5 @@ private fun Exception.asIssue(): DriveIssue = when (this) {
 
 internal fun DriveUiState.libraryKey(): String? =
     if (error == DriveIssue.WrongAccount || work in setOf(DriveWork.Picking, DriveWork.Authorizing,
-            DriveWork.WaitingConsent, DriveWork.Disconnecting, DriveWork.Loading)) null
+            DriveWork.WaitingConsent, DriveWork.Disconnecting)) null
     else account?.accountKey

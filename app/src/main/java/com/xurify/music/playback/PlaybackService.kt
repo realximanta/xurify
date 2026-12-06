@@ -16,7 +16,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -26,7 +25,6 @@ import com.xurify.music.MainActivity
 import com.xurify.music.drive.DriveApi
 import com.xurify.music.drive.DriveLibraryDb
 import com.xurify.music.drive.GoogleDriveAuthorization
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,8 +66,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        cache = SimpleCache(File(cacheDir, "drive-stream-v1"),
-            LeastRecentlyUsedCacheEvictor(OfflineDownloads.settings(this).getLong("cacheBytes", STREAM_CACHE_BYTES)), StandaloneDatabaseProvider(this))
+        val evictor = ConfigurableCacheEvictor { cacheLimit(this) }
+        cache = SimpleCache(streamDirectory(this), evictor, StandaloneDatabaseProvider(this))
         val db = DriveLibraryDb.open(this)
         val library = db.library()
         val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi())
@@ -91,12 +89,18 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && sleepAtEnd && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    sleepAtEnd = false
+                    player.setPauseAtEndOfMediaItems(false)
+                }
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (PlaybackBoundary.blocked || restoring) return
-                if (sleepAtEnd && (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
-                        player.playbackState == Player.STATE_ENDED)) {
-                    player.pause()
+                if (sleepAtEnd && player.playbackState == Player.STATE_ENDED) {
                     sleepAtEnd = false
+                    this@PlaybackService.player.setPauseAtEndOfMediaItems(false)
                 }
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                     events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
@@ -172,14 +176,20 @@ class PlaybackService : MediaSessionService() {
             savePosition()
             sleepAtEnd = false
             sleepDeadline = 0
+            player.setPauseAtEndOfMediaItems(false)
             player.stop()
             player.clearMediaItems()
         }
+        PlaybackBoundary.onAllow = { restoreQueue(db) }
         PlaybackBoundary.onClearCache = {
             cache.keys.toList().forEach { cache.removeResource(it) }
+            check(cache.cacheSpace == 0L)
         }
+        PlaybackBoundary.onTrimCache = { evictor.trim(cache) }
+        PlaybackBoundary.onCacheUsage = { cache.cacheSpace }
         PlaybackBoundary.onSleep = { minutes, end ->
             sleepAtEnd = end
+            player.setPauseAtEndOfMediaItems(end)
             sleepDeadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0
         }
         handler.post(save)
@@ -246,8 +256,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackBoundary.onBlock = null
+        PlaybackBoundary.onAllow = null
         PlaybackBoundary.onSleep = null
         PlaybackBoundary.onClearCache = null
+        PlaybackBoundary.onTrimCache = null
+        PlaybackBoundary.onCacheUsage = null
         handler.removeCallbacks(sleepCheck)
         saveQueue()
         libraryScope.cancel()

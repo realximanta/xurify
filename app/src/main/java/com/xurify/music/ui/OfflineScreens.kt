@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.xurify.music.playback.LocalMusic
+import com.xurify.music.playback.clearStreamingCache
+import com.xurify.music.playback.streamUsage
 import kotlinx.coroutines.CancellationException
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -109,10 +111,13 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     var minutes by remember { mutableStateOf("30") }
     var message by remember { mutableStateOf("") }
     var usage by remember { mutableLongStateOf(0) }
+    var streamBytes by remember { mutableLongStateOf(0) }
+    var clearing by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     LaunchedEffect(account) {
         while (true) {
             usage = withContext(Dispatchers.IO) { OfflineDownloads.usage(context, account) }
+            streamBytes = withContext(Dispatchers.IO) { runCatching { streamUsage(context) }.getOrDefault(0) }
             delay(1500)
         }
     }
@@ -123,16 +128,31 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     }
     Text("Applies to newly queued jobs.")
     Text("Downloaded audio: ${usage / (1024 * 1024)} MiB")
+    Text("Streaming cache: ${streamBytes / (1024 * 1024)} MiB")
     OutlinedTextField(cacheMb, { cacheMb = it.filter(Char::isDigit).take(4) }, label = { Text("Streaming cache limit (MiB)") }, singleLine = true)
     TextButton(onClick = {
         val limit = cacheMb.toLongOrNull() ?: return@TextButton
         settings.edit().putLong("cacheBytes", limit * 1024 * 1024).apply()
-        message = "Cache limit saved; applies on next player service restart."
+        scope.launch {
+            try { withContext(Dispatchers.IO) { PlaybackBoundary.onTrimCache?.invoke() }; message = "Cache limit saved." }
+            catch (_: Exception) { message = "Limit saved; cache trim failed." }
+        }
     }, enabled = cacheMb.toIntOrNull()?.let { it in 16..2048 } == true) { Text("Save cache limit") }
-    TextButton(onClick = { clear = true }, enabled = PlaybackBoundary.onClearCache != null) { Text("Clear streaming cache") }
+    TextButton(onClick = { clear = true }, enabled = !clearing && !PlaybackBoundary.blocked) { Text("Clear streaming cache") }
     if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Clear streaming cache?") },
-        text = { Text("Explicit downloads are retained.") },
-        confirmButton = { TextButton(onClick = { PlaybackBoundary.onClearCache?.invoke(); clear = false; message = "Cache clear requested." }) { Text("Clear") } },
+        text = { Text("Playback stops while the streaming cache is cleared. Explicit downloads are retained.") },
+        confirmButton = { TextButton(onClick = {
+            clear = false
+            scope.launch {
+                if (PlaybackBoundary.blocked) return@launch
+                clearing = true
+                PlaybackBoundary.block()
+                try { clearStreamingCache(context); message = "Streaming cache cleared." }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { message = "Cache could not be cleared. Try again." }
+                finally { PlaybackBoundary.allow(); clearing = false }
+            }
+        }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
     TextButton(onClick = { sync?.invoke() }, enabled = sync != null) { Text("Synchronize library now") }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -198,7 +218,7 @@ internal fun LocalMusicContent(play: PlayTracks?) {
             try {
                 for (uri in uris) {
                     try {
-                        withContext(Dispatchers.IO) { LocalMusic.import(context, uri) }
+                        withContext(Dispatchers.IO) { LocalMusic.importAudio(context, uri) }
                         success++
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { failed++ }

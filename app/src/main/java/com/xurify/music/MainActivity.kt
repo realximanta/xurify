@@ -14,7 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xurify.music.drive.DriveViewModel
-import com.xurify.music.drive.DriveStatus
+import com.xurify.music.drive.DriveWork
 import com.xurify.music.drive.LibrarySnapshot
 import com.xurify.music.drive.libraryKey
 import com.xurify.music.drive.DriveTrack
@@ -87,10 +87,10 @@ class MainActivity : ComponentActivity() {
                 XurifyApp(drive = state, driveActions = drive, player = player, library = library,
                     onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
                     onPlayLocal = if (playerReady) playback::play else null,
-                    onPlayTracks = if (playerReady && key != null && state.work == null) {
+                    onPlayTracks = if (playerReady && key != null && state.work in setOf(null, DriveWork.Loading, DriveWork.Syncing, DriveWork.Browsing)) {
                         { queue: List<DriveTrack>, track: DriveTrack ->
                             val current = drive.state.value
-                            if (current.libraryKey() == track.accountKey && current.work == null) playback.play(queue, track)
+                            if (current.libraryKey() == track.accountKey && current.work in setOf(null, DriveWork.Loading, DriveWork.Syncing, DriveWork.Browsing)) playback.play(queue, track)
                         }
                     } else null,
                     onChooseAccount = {

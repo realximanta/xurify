@@ -33,11 +33,29 @@ internal object PlaybackBoundary {
         private set
     @Volatile var generation = 0L
         private set
+    private val gate = Any()
+    private var readers = 0
     var onBlock: (() -> Unit)? = null
+    var onAllow: (() -> Unit)? = null
     var onSleep: ((Int, Boolean) -> Unit)? = null
     var onClearCache: (() -> Unit)? = null
-    fun block() { blocked = true; generation++; onBlock?.invoke() }
-    fun allow() { blocked = false }
+    var onTrimCache: (() -> Unit)? = null
+    var onCacheUsage: (() -> Long)? = null
+    fun block() {
+        synchronized(gate) { blocked = true; generation++ }
+        onBlock?.invoke()
+    }
+    fun allow() {
+        val changed = synchronized(gate) { val wasBlocked = blocked; blocked = false; wasBlocked }
+        if (changed) onAllow?.invoke()
+    }
+    fun beginRead(): Long = synchronized(gate) {
+        if (blocked) throw PlaybackAccessException()
+        readers++
+        generation
+    }
+    fun endRead() = synchronized(gate) { check(readers > 0); readers-- }
+    fun idle(): Boolean = synchronized(gate) { readers == 0 }
 }
 
 internal fun playbackKey(account: String, file: String, revision: String?): String {
@@ -185,8 +203,10 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, contex
                 fallback.addTransferListener(transferListener)
                 local.addTransferListener(transferListener)
             }
+            private var lease: Long? = null
             override fun open(dataSpec: DataSpec): Long {
-                if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+                lease = PlaybackBoundary.beginRead()
+                try {
                 val uri = dataSpec.uri
                 val file = if (uri.scheme == "xurify" && uri.authority == "local") {
                     if (uri.pathSegments.size != 2 || uri.pathSegments[0] != LOCAL_ACCOUNT ||
@@ -200,14 +220,21 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, contex
                 }
                 delegate = if (file != null) local else fallback
                 return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
+                } catch (e: Throwable) {
+                    try { close() } catch (_: Exception) { /* preserve original failure */ }
+                    throw e
+                }
             }
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+                if (PlaybackBoundary.blocked || lease != PlaybackBoundary.generation) throw PlaybackAccessException()
                 return delegate.read(buffer, offset, length)
             }
             override fun getUri(): Uri? = delegate.uri
             override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
-            override fun close() = delegate.close()
+            override fun close() {
+                if (lease == null) return
+                try { delegate.close() } finally { lease = null; PlaybackBoundary.endRead() }
+            }
         }
     }
 }

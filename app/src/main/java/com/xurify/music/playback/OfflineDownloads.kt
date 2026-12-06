@@ -133,7 +133,7 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         val track = dao.track(key, file)?.takeIf { it.revision.orEmpty() == revision } ?: return@withContext Result.failure()
         val store = OfflineDownloads
         suspend fun allowed(): Boolean = dao.active()?.accountKey == key && !PlaybackBoundary.blocked &&
-            dao.track(key, file)?.revision.orEmpty() == revision && store.current(applicationContext, track, id)
+            dao.track(key, file)?.let { it.revision.orEmpty() == revision } == true && store.current(applicationContext, track, id)
         if (!allowed()) return@withContext Result.failure()
         val api = DriveApi()
         val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api)
@@ -198,6 +198,12 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         } catch (_: PlaybackAuthorizationException) {
             store.progress(applicationContext, track, id, "Reconnect", 0)
             Result.failure()
+        } catch (e: DriveFailure) {
+            val retry = runAttemptCount < 2 && allowed() &&
+                e.issue in setOf(DriveIssue.Offline, DriveIssue.Server, DriveIssue.Throttled)
+            store.progress(applicationContext, track, id,
+                if (e.issue == DriveIssue.Authorization) "Reconnect" else if (retry) "Queued" else "Failed", 0)
+            if (retry) Result.retry() else Result.failure()
         } catch (_: Exception) {
             val retry = runAttemptCount < 2 && allowed()
             store.progress(applicationContext, track, id, if (retry) "Queued" else "Failed", 0)
