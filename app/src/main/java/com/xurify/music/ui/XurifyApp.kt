@@ -71,6 +71,8 @@ import com.xurify.music.ui.player.PlayerState
 import com.xurify.music.ui.player.TrackSummary
 import com.xurify.music.ui.theme.XurifyColors
 import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import com.xurify.music.playback.OfflineDownloads
 import com.xurify.music.drive.LibrarySnapshot
 import com.xurify.music.drive.libraryKey
 import com.xurify.music.ui.player.TrackSource
@@ -108,6 +110,7 @@ internal fun XurifyApp(
     library: LibrarySnapshot = LibrarySnapshot(),
     onPlayTracks: PlayTracks? = null,
 ) {
+    val context = LocalContext.current
     var showQueue by rememberSaveable(library.accountKey) { mutableStateOf(false) }
     var optionsKey by remember { mutableStateOf<Pair<String, String>?>(null) }
     val effective = if (driveActions == null && library.accountKey == null) library.copy(tracks = drive.tracks) else library
@@ -128,6 +131,7 @@ internal fun XurifyApp(
             currentTrack != null && edit != null && action == PlayerAction.ToggleFavourite ->
                 edit { toggleFavourite(currentTrack.accountKey, currentTrack.fileId) }
             currentTrack != null && edit != null && action == PlayerAction.Options -> optionsKey = currentTrack.accountKey to currentTrack.fileId
+            currentTrack != null && action == PlayerAction.Download -> OfflineDownloads.enqueue(context, currentTrack)
             else -> onPlayerAction(action)
         }
     }
@@ -213,6 +217,7 @@ internal fun XurifyApp(
                         SettingsRow(R.string.my_google_drive, { nav.open(DRIVE) })
                         SettingsRow(R.string.about, { nav.open(ABOUT) })
                         SettingsRow(R.string.library_history) { nav.open(HISTORY) }
+                        OfflineSettings(latestLibrary.accountKey, latestActions?.let { { it.sync() } })
                     }
                 }
                 composable(DRIVE) {
@@ -222,6 +227,7 @@ internal fun XurifyApp(
                     TextScreen(R.string.about, onBack = { nav.popBackStack() }) {
                         Text(stringResource(R.string.tagline), color = XurifyColors.Lime)
                         MutedText(R.string.brother_credit)
+                        AboutDetails()
                     }
                 }
                 Collection.entries.forEach { collection ->
@@ -234,7 +240,7 @@ internal fun XurifyApp(
                         }
                         if (page != null) LibraryBrowser(page, latestLibrary, latestDrive, latestEdit, latestPlay, openOptions,
                             { nav.popBackStack() }, { nav.open(DRIVE) })
-                        else TextScreen(collection.title, onBack = { nav.popBackStack() }) { MutedText(collection.empty) }
+                        else TextScreen(collection.title, onBack = { nav.popBackStack() }) { DownloadsContent(latestLibrary, latestPlay) }
                     }
                 }
                 mapOf(ARTISTS to LibraryPage.Artists, ALBUMS to LibraryPage.Albums, HISTORY to LibraryPage.History).forEach { (route, page) ->
