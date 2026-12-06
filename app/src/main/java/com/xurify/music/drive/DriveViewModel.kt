@@ -3,6 +3,7 @@ package com.xurify.music.drive
 import com.xurify.music.playback.PlaybackBoundary
 import com.xurify.music.playback.OfflineDownloads
 import com.xurify.music.playback.playbackKey
+import com.xurify.music.playback.ResumePositions
 import com.xurify.music.playback.clearStreamingCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -277,16 +278,9 @@ internal class DriveViewModel(
             withContext(Dispatchers.IO) {
                 AutoSync.stop(context, account.accountKey)
                 OfflineDownloads.stopAccount(context, account.accountKey, true)
-                context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
-                    .remove(playbackKey(account.accountKey, "queue", null)).commit()
-                val resume = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE).edit()
-                dao.tracks(account.accountKey).forEach { track ->
-                    val id = android.net.Uri.Builder().scheme("xurify").authority("drive")
-                        .appendPath(track.accountKey).appendPath(track.fileId)
-                        .appendQueryParameter("revision", track.revision.orEmpty()).build().toString()
-                    resume.remove(playbackKey(id, "", null))
-                }
-                resume.commit()
+                check(context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
+                    .remove(playbackKey(account.accountKey, "queue", null)).commit())
+                ResumePositions.erase(context, account.accountKey)
             }
             clearStreamingCache(context)
             dao.removeAccount(account.accountKey)

@@ -171,7 +171,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackBoundary.onBlock = {
             access.clear()
             recordedMediaId = null
-            savePosition()
+            savePosition(allowBlocked = true)
             saveQueue(allowBlocked = true)
             sleepAtEnd = false
             sleepDeadline = 0
@@ -237,14 +237,14 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun storePosition(id: String, position: Long) {
-        getSharedPreferences("playback-resume", MODE_PRIVATE).edit()
-            .putLong(playbackKey(id, "", null), position.coerceAtLeast(0)).apply()
+    private fun storePosition(id: String, position: Long, allowBlocked: Boolean = false) {
+        if (PlaybackBoundary.blocked && !allowBlocked) return
+        ResumePositions.write(this, id, position)
     }
 
-    private fun savePosition() {
+    private fun savePosition(allowBlocked: Boolean = false) {
         val item = player.currentMediaItem ?: return
-        storePosition(item.mediaId, if (player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition)
+        storePosition(item.mediaId, if (player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition, allowBlocked)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

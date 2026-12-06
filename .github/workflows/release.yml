@@ -41,7 +41,8 @@ jobs:
           tip="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test "$tip" = "$(git rev-parse HEAD)"
           test "$tip" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          git merge-base --is-ancestor "$tip" refs/remotes/origin/main
+          test "$RELEASE_TAG" != v1.0.0
+          test "$tip" = "$(git rev-parse refs/remotes/origin/main)"
           prior="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
           verify_release_version "$RELEASE_TAG" "$prior"
           printf 'tag=%s\n' "$RELEASE_TAG" >>"$GITHUB_OUTPUT"
@@ -65,10 +66,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_OAUTH_SHA1: ${{ vars.XURIFY_OAUTH_CERT_SHA1 }}
         shell: bash
         run: |
           : "${KEYSTORE_BASE64:?Missing release signing secret}" "${KEYSTORE_PASSWORD:?Missing release signing secret}"
           : "${KEY_ALIAS:?Missing release signing secret}" "${KEY_PASSWORD:?Missing release signing secret}"
+          expected_oauth="$(printf '%s' "$EXPECTED_OAUTH_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected_oauth" =~ ^[0-9a-f]{40}$ ]] || { echo 'Configure the registered OAuth SHA-1 privately before signing.' >&2; exit 1; }
           umask 077
           key_dir="$RUNNER_TEMP/xurify-release-private"
           mkdir "$key_dir"
@@ -78,11 +82,14 @@ jobs:
           unset KEYSTORE_BASE64
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release.apk
-          signer="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+          signer="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk")"
           actual="$(awk '/^Signer #1 certificate SHA-256 digest:/{print $NF}' <<<"$signer")"
           expected="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
           test -n "$actual"
           test "$actual" = "$expected"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' <<<"$signer")" = 1
+          actual_oauth="$(awk '/^Signer #1 certificate SHA-1 digest:/{print tolower($NF)}' <<<"$signer")"
+          test "$actual_oauth" = "$expected_oauth"
           test "$(apkanalyzer manifest application-id "$apk")" = com.xurify.music
           test "$(apkanalyzer manifest version-code "$apk")" = "$VERSION_CODE"
           test "$(apkanalyzer manifest version-name "$apk")" = "$VERSION_NAME"
@@ -91,7 +98,7 @@ jobs:
           mkdir "$out"
           name="Xurify-v$VERSION_NAME.apk"
           cp "$apk" "$out/$name"
-          ( cd "$out"; sha256sum "$name" >"$name.sha256" )
+          ( cd "$out"; sha256sum "$name" >"$name.sha256"; sha256sum --check "$name.sha256" )
       - name: Clean release signing material
         if: always()
         shell: bash

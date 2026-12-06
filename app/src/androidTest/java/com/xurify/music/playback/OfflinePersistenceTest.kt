@@ -90,6 +90,28 @@ class OfflinePersistenceTest {
         }
     }
 
+    @Test fun resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts() {
+        val accountA = "resume-" + UUID.randomUUID()
+        val accountB = "resume-" + UUID.randomUUID()
+        val a = DriveTrack(accountA, "removed", "Fixture", "audio/mpeg", 4, "old").mediaItem().mediaId
+        val b = DriveTrack(accountB, "same", "Other", "audio/mpeg", 4, "new").mediaItem().mediaId
+        val prefs = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE)
+        val legacy = playbackKey(a, "", null)
+        try {
+            ResumePositions.write(context, a, 123)
+            ResumePositions.write(context, b, 456)
+            assertTrue(prefs.edit().putLong(legacy, 789).commit())
+            assertEquals(123L, ResumePositions.read(context, a))
+            ResumePositions.erase(context, accountA)
+            assertEquals(0L, ResumePositions.read(context, a))
+            assertFalse(prefs.contains(legacy))
+            assertEquals(456L, ResumePositions.read(context, b))
+        } finally {
+            ResumePositions.erase(context, accountA)
+            ResumePositions.erase(context, accountB)
+        }
+    }
+
     @Test fun cacheEvictsSpansWhenConfiguredLimitShrinks() {
         var limit = 16L
         val evictor = ConfigurableCacheEvictor { limit }
