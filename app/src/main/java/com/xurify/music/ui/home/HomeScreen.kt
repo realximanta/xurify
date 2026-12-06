@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,9 @@ internal fun HomeScreen(
     onTrack: (TrackSummary) -> Unit,
     onTrackOptions: (TrackSummary) -> Unit,
     modifier: Modifier = Modifier,
+    onHistory: (() -> Unit)? = null,
+    trackActionsEnabled: Boolean = true,
+    optionsEnabled: Boolean = true,
 ) {
     LazyColumn(modifier.padding(horizontal = 16.dp)) {
         item {
@@ -109,10 +113,10 @@ internal fun HomeScreen(
                     }
                 }
             }
-            SectionTitle(
-                stringResource(R.string.recently_played),
-                Modifier.padding(top = 16.dp, bottom = 6.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle(stringResource(R.string.recently_played), Modifier.weight(1f))
+                if (onHistory != null) TextButton(onClick = onHistory) { Text(stringResource(R.string.library_history)) }
+            }
         }
         if (state.recentlyPlayed.isEmpty()) {
             item {
@@ -125,7 +129,7 @@ internal fun HomeScreen(
             }
         } else {
             items(state.recentlyPlayed, key = { it.key }) { track ->
-                TrackRow(track, { onTrack(track) }, { onTrackOptions(track) })
+                TrackRow(track, { onTrack(track) }, { onTrackOptions(track) }, trackActionsEnabled, optionsEnabled)
             }
         }
     }
@@ -166,10 +170,10 @@ internal fun CollectionTile(collection: Collection, onClick: () -> Unit, modifie
 }
 
 @Composable
-private fun TrackRow(track: TrackSummary, onTrack: () -> Unit, onOptions: () -> Unit) {
+private fun TrackRow(track: TrackSummary, onTrack: () -> Unit, onOptions: () -> Unit, playEnabled: Boolean, optionsEnabled: Boolean) {
     Row(Modifier.fillMaxWidth().heightIn(min = 57.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onTrack),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = playEnabled, role = Role.Button, onClick = onTrack),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
@@ -184,7 +188,7 @@ private fun TrackRow(track: TrackSummary, onTrack: () -> Unit, onOptions: () -> 
             )
         }
         Box(contentAlignment = Alignment.CenterEnd) {
-            IconButton(onClick = onOptions) {
+            IconButton(onClick = onOptions, enabled = optionsEnabled) {
                 Icon(Icons.Outlined.MoreVert, stringResource(R.string.track_options, track.title))
             }
         }

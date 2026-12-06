@@ -70,11 +70,17 @@ import com.xurify.music.ui.player.PlayerScreen
 import com.xurify.music.ui.player.PlayerState
 import com.xurify.music.ui.player.TrackSummary
 import com.xurify.music.ui.theme.XurifyColors
-import java.text.Normalizer
+import android.net.Uri
+import com.xurify.music.drive.LibrarySnapshot
+import com.xurify.music.drive.libraryKey
+import com.xurify.music.ui.player.TrackSource
 
 private const val DRIVE = "drive"
 private const val ABOUT = "about"
 private const val PLAYER = "player"
+private const val HISTORY = "history"
+private const val ARTISTS = "artists"
+private const val ALBUMS = "albums"
 
 internal enum class MainDestination(
     val route: String,
@@ -99,8 +105,35 @@ internal fun XurifyApp(
     onChooseAccount: () -> Unit = {},
     onDriveTrack: ((DriveTrack) -> Unit)? = null,
     onQueueTrack: (Int) -> Unit = {},
+    library: LibrarySnapshot = LibrarySnapshot(),
+    onPlayTracks: PlayTracks? = null,
 ) {
-    var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showQueue by rememberSaveable(library.accountKey) { mutableStateOf(false) }
+    var optionsFile by remember(library.accountKey) { mutableStateOf<String?>(null) }
+    val effective = if (driveActions == null && library.accountKey == null) library.copy(tracks = drive.tracks) else library
+    val edit: LibraryEdit? = if (driveActions != null && library.accountKey != null && library.accountKey == drive.libraryKey()) {
+        val key = library.accountKey
+        { operation -> driveActions.editLibrary(key, operation) }
+    } else null
+    val play: PlayTracks? = onPlayTracks ?: onDriveTrack?.let { legacy -> { _, track -> legacy(track) } }
+    val recent = effective.recent()
+    val currentTrack = player?.let { value ->
+        val uri = Uri.parse(value.track.key)
+        if (uri.scheme == "xurify" && uri.authority == "drive" && uri.pathSegments.size == 2 &&
+            uri.pathSegments[0] == library.accountKey) library.tracks.firstOrNull {
+                it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
+            } else null
+    }
+    val playerAction: (PlayerAction) -> Unit = { action ->
+        when {
+            currentTrack != null && edit != null && action == PlayerAction.ToggleFavourite ->
+                edit { toggleFavourite(currentTrack.accountKey, currentTrack.fileId) }
+            currentTrack != null && edit != null && action == PlayerAction.Options -> optionsFile = currentTrack.fileId
+            else -> onPlayerAction(action)
+        }
+    }
+    val optionsTrack = library.tracks.firstOrNull { it.fileId == optionsFile }
+    if (optionsTrack != null && edit != null) TrackOptionsDialog(optionsTrack, library, edit) { optionsFile = null }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
@@ -129,27 +162,38 @@ internal fun XurifyApp(
             ) {
                 composable(MainDestination.Home.route) {
                     HomeScreen(
-                        state = if (driveActions == null) home else home.copy(driveStatus = drive.statusLabel()),
+                        state = if (driveActions == null) home else home.copy(driveStatus = drive.statusLabel(),
+                            recentlyPlayed = recent.map { TrackSummary(it.fileId, it.title, it.artist.orEmpty(), TrackSource.GoogleDrive) }),
                         onSettings = { nav.selectTab(MainDestination.Settings) },
                         onDrive = { nav.open(DRIVE) },
                         onCollection = { nav.open(it.route) },
-                        onTrack = onTrack,
-                        onTrackOptions = onTrackOptions,
+                        onTrack = { summary -> if (driveActions == null) onTrack(summary) else recent.firstOrNull { it.fileId == summary.key }?.let { play?.invoke(recent, it) } },
+                        onTrackOptions = { summary -> if (driveActions == null) onTrackOptions(summary) else if (edit != null) optionsFile = summary.key },
+                        onHistory = if (driveActions != null) ({ nav.open(HISTORY) }) else null,
+                        trackActionsEnabled = driveActions == null || play != null,
+                        optionsEnabled = driveActions == null || edit != null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                composable(MainDestination.Search.route) { SearchScreen(drive.tracks, onDriveTrack) }
+                composable(MainDestination.Search.route) {
+                    LibraryBrowser(LibraryPage.Search, effective, drive, edit, play, { optionsFile = it.fileId }, null, { nav.open(DRIVE) })
+                }
                 composable(MainDestination.Library.route) {
                     TextScreen(R.string.library) {
+                        if (driveActions != null) LibraryStatus(drive, { nav.open(DRIVE) })
                         Collection.entries.forEach { collection ->
                             CollectionTile(collection, { nav.open(collection.route) }, Modifier.fillMaxWidth())
                         }
+                        SettingsRow(R.string.library_artists) { nav.open(ARTISTS) }
+                        SettingsRow(R.string.library_albums) { nav.open(ALBUMS) }
+                        SettingsRow(R.string.library_history) { nav.open(HISTORY) }
                     }
                 }
                 composable(MainDestination.Settings.route) {
                     TextScreen(R.string.settings) {
                         SettingsRow(R.string.my_google_drive, { nav.open(DRIVE) })
                         SettingsRow(R.string.about, { nav.open(ABOUT) })
+                        SettingsRow(R.string.library_history) { nav.open(HISTORY) }
                     }
                 }
                 composable(DRIVE) {
@@ -163,19 +207,27 @@ internal fun XurifyApp(
                 }
                 Collection.entries.forEach { collection ->
                     composable(collection.route) {
-                        if (collection == Collection.AllSongs) {
-                            TrackListScreen(collection.title, drive.tracks, collection.empty, onBack = { nav.popBackStack() }, onTrack = onDriveTrack)
-                        } else {
-                            TextScreen(collection.title, onBack = { nav.popBackStack() }) {
-                                MutedText(collection.empty)
-                            }
+                        val page = when (collection) {
+                            Collection.AllSongs -> LibraryPage.Songs
+                            Collection.Favourites -> LibraryPage.Favourites
+                            Collection.Playlists -> LibraryPage.Playlists
+                            Collection.Downloads -> null
                         }
+                        if (page != null) LibraryBrowser(page, effective, drive, edit, play, { optionsFile = it.fileId },
+                            { nav.popBackStack() }, { nav.open(DRIVE) })
+                        else TextScreen(collection.title, onBack = { nav.popBackStack() }) { MutedText(collection.empty) }
+                    }
+                }
+                mapOf(ARTISTS to LibraryPage.Artists, ALBUMS to LibraryPage.Albums, HISTORY to LibraryPage.History).forEach { (route, page) ->
+                    composable(route) {
+                        LibraryBrowser(page, effective, drive, edit, play, { optionsFile = it.fileId },
+                            { nav.popBackStack() }, { nav.open(DRIVE) })
                     }
                 }
                 composable(PLAYER) {
                     PlayerScreen(player, { nav.popBackStack() }, { action ->
                         if (action == PlayerAction.Queue && player?.queue?.isNotEmpty() == true) showQueue = true
-                        else onPlayerAction(action)
+                        else playerAction(action)
                     }, Modifier.fillMaxSize(), onReconnect = driveActions?.let { { it.reauthorize() } })
                 }
             }
@@ -185,7 +237,8 @@ internal fun XurifyApp(
                     MiniPlayer(
                         player,
                         onExpand = { nav.open(PLAYER) },
-                        onTogglePlayback = { onPlayerAction(PlayerAction.TogglePlayback) },
+                        onTogglePlayback = { playerAction(PlayerAction.TogglePlayback) },
+                        onToggleFavourite = if (currentTrack != null && edit != null) ({ playerAction(PlayerAction.ToggleFavourite) }) else null,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
@@ -237,27 +290,6 @@ internal fun BottomTabs(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SearchScreen(tracks: List<DriveTrack>, onTrack: ((DriveTrack) -> Unit)?) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val matches = remember(tracks, query) {
-        val needle = Normalizer.normalize(query.trim(), Normalizer.Form.NFC)
-        if (needle.isEmpty()) tracks
-        else tracks.filter { Normalizer.normalize(it.title, Normalizer.Form.NFC).contains(needle, ignoreCase = true) }
-    }
-    TrackListScreen(R.string.search, matches, if (tracks.isEmpty()) R.string.no_songs else R.string.drive_no_match, onTrack = onTrack) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text(stringResource(R.string.search_hint)) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-        )
     }
 }
 
