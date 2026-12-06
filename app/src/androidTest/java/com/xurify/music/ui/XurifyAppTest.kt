@@ -8,6 +8,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.xurify.music.drive.DriveTrack
+import com.xurify.music.drive.LibrarySnapshot
+import com.xurify.music.drive.LibraryPlaylist
+import com.xurify.music.drive.PlaylistTrack
+import com.xurify.music.drive.DriveUiState
+import com.xurify.music.drive.DriveStatus
 import com.xurify.music.ui.player.PlaybackPhase
 import com.xurify.music.ui.player.PlaybackPosition
 import com.xurify.music.ui.player.PlayerAction
@@ -51,6 +57,28 @@ class XurifyAppTest {
         compose.onNodeWithContentDescription("Library").performClick().assertIsSelected()
         compose.onNodeWithContentDescription("Search").performClick()
         compose.onNodeWithText("সুৰ").assertIsDisplayed()
+    }
+
+    @Test
+    fun playlistNavigationPlaysStoredQueueOrder() {
+        val first = DriveTrack("a", "1", "First fixture", "audio/mpeg", null, null)
+        val second = first.copy(fileId = "2", title = "Second fixture")
+        val library = LibrarySnapshot("a", listOf(first, second),
+            playlists = listOf(LibraryPlaylist("a", "p", "Fixture mix")),
+            entries = listOf(PlaylistTrack("a", "p", "2", 0), PlaylistTrack("a", "p", "1", 1)))
+        var queue = emptyList<String>()
+        var chosen = ""
+        compose.setContent { XurifyTheme {
+            XurifyApp(library = library, drive = DriveUiState(status = DriveStatus.Connected),
+                onPlayTracks = { tracks, track -> queue = tracks.map { it.fileId }; chosen = track.fileId })
+        } }
+        compose.onNodeWithText("Playlists").performClick()
+        compose.onNodeWithText("Fixture mix").performClick()
+        compose.onNodeWithText("Play all").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("2", "1"), queue)
+            assertEquals("2", chosen)
+        }
     }
 
     @Test

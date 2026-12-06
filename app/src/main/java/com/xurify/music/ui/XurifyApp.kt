@@ -33,13 +33,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,11 +70,17 @@ import com.xurify.music.ui.player.PlayerScreen
 import com.xurify.music.ui.player.PlayerState
 import com.xurify.music.ui.player.TrackSummary
 import com.xurify.music.ui.theme.XurifyColors
-import java.text.Normalizer
+import android.net.Uri
+import com.xurify.music.drive.LibrarySnapshot
+import com.xurify.music.drive.libraryKey
+import com.xurify.music.ui.player.TrackSource
 
 private const val DRIVE = "drive"
 private const val ABOUT = "about"
 private const val PLAYER = "player"
+private const val HISTORY = "history"
+private const val ARTISTS = "artists"
+private const val ALBUMS = "albums"
 
 internal enum class MainDestination(
     val route: String,
@@ -99,8 +105,47 @@ internal fun XurifyApp(
     onChooseAccount: () -> Unit = {},
     onDriveTrack: ((DriveTrack) -> Unit)? = null,
     onQueueTrack: (Int) -> Unit = {},
+    library: LibrarySnapshot = LibrarySnapshot(),
+    onPlayTracks: PlayTracks? = null,
 ) {
-    var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showQueue by rememberSaveable(library.accountKey) { mutableStateOf(false) }
+    var optionsKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val effective = if (driveActions == null && library.accountKey == null) library.copy(tracks = drive.tracks) else library
+    val edit: LibraryEdit? = if (driveActions != null && library.accountKey != null && library.accountKey == drive.libraryKey()) {
+        val key = library.accountKey
+        { operation -> driveActions.editLibrary(key, operation) }
+    } else null
+    val play: PlayTracks? = onPlayTracks ?: onDriveTrack?.let { legacy -> { _, track -> legacy(track) } }
+    val currentTrack = player?.let { value ->
+        val uri = Uri.parse(value.track.key)
+        if (uri.scheme == "xurify" && uri.authority == "drive" && uri.pathSegments.size == 2 &&
+            uri.pathSegments[0] == library.accountKey) library.tracks.firstOrNull {
+                it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
+            } else null
+    }
+    val playerAction: (PlayerAction) -> Unit = { action ->
+        when {
+            currentTrack != null && edit != null && action == PlayerAction.ToggleFavourite ->
+                edit { toggleFavourite(currentTrack.accountKey, currentTrack.fileId) }
+            currentTrack != null && edit != null && action == PlayerAction.Options -> optionsKey = currentTrack.accountKey to currentTrack.fileId
+            else -> onPlayerAction(action)
+        }
+    }
+    val optionsTrack = library.tracks.firstOrNull { (it.accountKey to it.fileId) == optionsKey }
+    if (optionsTrack != null && edit != null) TrackOptionsDialog(optionsTrack, library, edit) { optionsKey = null }
+    val latestDrive by rememberUpdatedState(drive)
+    val latestActions by rememberUpdatedState(driveActions)
+    val latestLibrary by rememberUpdatedState(effective)
+    val latestEdit by rememberUpdatedState(edit)
+    val latestPlay by rememberUpdatedState(play)
+    val latestPlayer by rememberUpdatedState(player)
+    val latestPlayerAction by rememberUpdatedState(playerAction)
+    val latestHome by rememberUpdatedState(home)
+    val latestTrack by rememberUpdatedState(onTrack)
+    val latestTrackOptions by rememberUpdatedState(onTrackOptions)
+    val latestChoose by rememberUpdatedState(onChooseAccount)
+    val latestShowQueue by rememberUpdatedState<() -> Unit>({ showQueue = true })
+    val openOptions: (DriveTrack) -> Unit = { track -> optionsKey = track.accountKey to track.fileId }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
@@ -129,31 +174,49 @@ internal fun XurifyApp(
             ) {
                 composable(MainDestination.Home.route) {
                     HomeScreen(
-                        state = if (driveActions == null) home else home.copy(driveStatus = drive.statusLabel()),
+                        state = if (latestActions == null) latestHome else latestHome.copy(driveStatus = latestDrive.statusLabel(),
+                            recentlyPlayed = latestLibrary.recent().map { TrackSummary(it.fileId, it.title, it.artist.orEmpty(), TrackSource.GoogleDrive) }),
                         onSettings = { nav.selectTab(MainDestination.Settings) },
                         onDrive = { nav.open(DRIVE) },
                         onCollection = { nav.open(it.route) },
-                        onTrack = onTrack,
-                        onTrackOptions = onTrackOptions,
+                        onTrack = { summary ->
+                            val queue = latestLibrary.recent()
+                            if (latestActions == null) latestTrack(summary)
+                            else queue.firstOrNull { it.fileId == summary.key }?.let { latestPlay?.invoke(queue, it) }
+                        },
+                        onTrackOptions = { summary ->
+                            if (latestActions == null) latestTrackOptions(summary)
+                            else if (latestEdit != null) latestLibrary.tracks.firstOrNull { it.fileId == summary.key }?.let(openOptions)
+                        },
+                        onHistory = if (latestActions != null) ({ nav.open(HISTORY) }) else null,
+                        trackActionsEnabled = latestActions == null || latestPlay != null,
+                        optionsEnabled = latestActions == null || latestEdit != null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                composable(MainDestination.Search.route) { SearchScreen(drive.tracks, onDriveTrack) }
+                composable(MainDestination.Search.route) {
+                    LibraryBrowser(LibraryPage.Search, latestLibrary, latestDrive, latestEdit, latestPlay, openOptions, null, { nav.open(DRIVE) })
+                }
                 composable(MainDestination.Library.route) {
                     TextScreen(R.string.library) {
+                        if (latestActions != null) LibraryStatus(latestDrive, { nav.open(DRIVE) })
                         Collection.entries.forEach { collection ->
                             CollectionTile(collection, { nav.open(collection.route) }, Modifier.fillMaxWidth())
                         }
+                        SettingsRow(R.string.library_artists) { nav.open(ARTISTS) }
+                        SettingsRow(R.string.library_albums) { nav.open(ALBUMS) }
+                        SettingsRow(R.string.library_history) { nav.open(HISTORY) }
                     }
                 }
                 composable(MainDestination.Settings.route) {
                     TextScreen(R.string.settings) {
                         SettingsRow(R.string.my_google_drive, { nav.open(DRIVE) })
                         SettingsRow(R.string.about, { nav.open(ABOUT) })
+                        SettingsRow(R.string.library_history) { nav.open(HISTORY) }
                     }
                 }
                 composable(DRIVE) {
-                    DriveScreen(drive, driveActions, onChooseAccount, onBack = { nav.popBackStack() })
+                    DriveScreen(latestDrive, latestActions, latestChoose, onBack = { nav.popBackStack() })
                 }
                 composable(ABOUT) {
                     TextScreen(R.string.about, onBack = { nav.popBackStack() }) {
@@ -163,20 +226,28 @@ internal fun XurifyApp(
                 }
                 Collection.entries.forEach { collection ->
                     composable(collection.route) {
-                        if (collection == Collection.AllSongs) {
-                            TrackListScreen(collection.title, drive.tracks, collection.empty, onBack = { nav.popBackStack() }, onTrack = onDriveTrack)
-                        } else {
-                            TextScreen(collection.title, onBack = { nav.popBackStack() }) {
-                                MutedText(collection.empty)
-                            }
+                        val page = when (collection) {
+                            Collection.AllSongs -> LibraryPage.Songs
+                            Collection.Favourites -> LibraryPage.Favourites
+                            Collection.Playlists -> LibraryPage.Playlists
+                            Collection.Downloads -> null
                         }
+                        if (page != null) LibraryBrowser(page, latestLibrary, latestDrive, latestEdit, latestPlay, openOptions,
+                            { nav.popBackStack() }, { nav.open(DRIVE) })
+                        else TextScreen(collection.title, onBack = { nav.popBackStack() }) { MutedText(collection.empty) }
+                    }
+                }
+                mapOf(ARTISTS to LibraryPage.Artists, ALBUMS to LibraryPage.Albums, HISTORY to LibraryPage.History).forEach { (route, page) ->
+                    composable(route) {
+                        LibraryBrowser(page, latestLibrary, latestDrive, latestEdit, latestPlay, openOptions,
+                            { nav.popBackStack() }, { nav.open(DRIVE) })
                     }
                 }
                 composable(PLAYER) {
-                    PlayerScreen(player, { nav.popBackStack() }, { action ->
-                        if (action == PlayerAction.Queue && player?.queue?.isNotEmpty() == true) showQueue = true
-                        else onPlayerAction(action)
-                    }, Modifier.fillMaxSize(), onReconnect = driveActions?.let { { it.reauthorize() } })
+                    PlayerScreen(latestPlayer, { nav.popBackStack() }, { action ->
+                        if (action == PlayerAction.Queue && latestPlayer?.queue?.isNotEmpty() == true) latestShowQueue()
+                        else latestPlayerAction(action)
+                    }, Modifier.fillMaxSize(), onReconnect = latestActions?.let { { it.reauthorize() } })
                 }
             }
 
@@ -185,7 +256,8 @@ internal fun XurifyApp(
                     MiniPlayer(
                         player,
                         onExpand = { nav.open(PLAYER) },
-                        onTogglePlayback = { onPlayerAction(PlayerAction.TogglePlayback) },
+                        onTogglePlayback = { playerAction(PlayerAction.TogglePlayback) },
+                        onToggleFavourite = if (currentTrack != null && edit != null) ({ playerAction(PlayerAction.ToggleFavourite) }) else null,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
@@ -237,27 +309,6 @@ internal fun BottomTabs(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SearchScreen(tracks: List<DriveTrack>, onTrack: ((DriveTrack) -> Unit)?) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val matches = remember(tracks, query) {
-        val needle = Normalizer.normalize(query.trim(), Normalizer.Form.NFC)
-        if (needle.isEmpty()) tracks
-        else tracks.filter { Normalizer.normalize(it.title, Normalizer.Form.NFC).contains(needle, ignoreCase = true) }
-    }
-    TrackListScreen(R.string.search, matches, if (tracks.isEmpty()) R.string.no_songs else R.string.drive_no_match, onTrack = onTrack) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text(stringResource(R.string.search_hint)) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-        )
     }
 }
 

@@ -67,7 +67,7 @@ internal fun DriveUiState.statusLabel(): Int = when (work) {
 }
 
 @StringRes
-private fun DriveIssue.label(): Int = when (this) {
+internal fun DriveIssue.label(): Int = when (this) {
     DriveIssue.Authorization -> R.string.drive_authorization_error
     DriveIssue.WrongAccount -> R.string.drive_wrong_account
     DriveIssue.Denied -> R.string.drive_denied

@@ -27,6 +27,12 @@ import com.xurify.music.drive.DriveApi
 import com.xurify.music.drive.DriveLibraryDb
 import com.xurify.music.drive.GoogleDriveAuthorization
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 internal const val STREAM_CACHE_BYTES = 128L * 1024 * 1024
 
@@ -35,6 +41,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var cache: SimpleCache
     private var session: MediaSession? = null
+    private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var recordedMediaId: String? = null
     private val handler = Handler(Looper.getMainLooper())
     private val save = object : Runnable {
         override fun run() {
@@ -47,7 +55,9 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         cache = SimpleCache(File(cacheDir, "drive-stream-v1"),
             LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES), StandaloneDatabaseProvider(this))
-        val access = DrivePlaybackAccess(DriveLibraryDb.open(this).drive(), GoogleDriveAuthorization(this), DriveApi())
+        val db = DriveLibraryDb.open(this)
+        val library = db.library()
+        val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi())
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache))
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(3) {
@@ -65,6 +75,36 @@ class PlaybackService : MediaSessionService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (PlaybackBoundary.blocked) return
+                val id = player.currentMediaItem?.mediaId ?: run { recordedMediaId = null; return }
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) recordedMediaId = null
+                val record = player.isPlaying && recordedMediaId != id
+                val metadataChanged = events.contains(Player.EVENT_MEDIA_METADATA_CHANGED) || record
+                if (!record && !metadataChanged) return
+                val uri = Uri.parse(id)
+                if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2) return
+                val (key, file) = uri.pathSegments
+                val revision = uri.getQueryParameter("revision").orEmpty()
+                val metadata = player.mediaMetadata
+                val artist = metadata.artist?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.take(512)
+                val album = metadata.albumTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.take(512)
+                val generation = PlaybackBoundary.generation
+                val time = System.currentTimeMillis()
+                if (record) recordedMediaId = id
+                libraryScope.launch {
+                    if (PlaybackBoundary.blocked || generation != PlaybackBoundary.generation) return@launch
+                    try {
+                        if (record) library.played(key, file, revision, time)
+                        if (metadataChanged) library.metadata(key, file, revision, artist, album)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Local history failure must not interrupt audio; never log private metadata.
+                    }
+                }
+            }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 val id = oldPosition.mediaItem?.mediaId ?: return
                 storePosition(id, if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) 0 else oldPosition.positionMs)
@@ -102,6 +142,7 @@ class PlaybackService : MediaSessionService() {
             }).build()
         PlaybackBoundary.onBlock = {
             access.clear()
+            recordedMediaId = null
             savePosition()
             player.stop()
             player.clearMediaItems()
@@ -123,6 +164,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackBoundary.onBlock = null
+        libraryScope.cancel()
         handler.removeCallbacks(save)
         savePosition()
         session?.release()

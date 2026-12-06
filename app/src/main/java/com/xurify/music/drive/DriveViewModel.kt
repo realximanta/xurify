@@ -11,7 +11,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.android.gms.common.api.ApiException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,9 +42,27 @@ internal class DriveViewModel(
     private val auth: GoogleDriveAuthorization,
     private val api: DriveApi,
     private val dao: DriveDao,
+    private val libraryDao: LibraryDao,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DriveUiState())
     val state = mutableState.asStateFlow()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val library = state.map { it.libraryKey() }.distinctUntilChanged().flatMapLatest { key ->
+        if (key == null) flowOf(LibrarySnapshot()) else libraryDao.observe(key)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibrarySnapshot())
+
+    fun editLibrary(key: String, edit: suspend LibraryDao.() -> Unit) {
+        if (state.value.libraryKey() != key) return
+        viewModelScope.launch {
+            try {
+                if (state.value.libraryKey() == key) libraryDao.edit()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (state.value.libraryKey() == key) mutableState.update { it.copy(error = DriveIssue.Local) }
+            }
+        }
+    }
     private val consent = MutableStateFlow<PendingIntent?>(null)
     val consentRequest = consent.asStateFlow()
 
@@ -304,7 +329,10 @@ internal class DriveViewModel(
 
     companion object {
         fun factory(context: Context): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), DriveLibraryDb.open(context).drive()) }
+            initializer {
+                val db = DriveLibraryDb.open(context)
+                DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), db.drive(), db.library())
+            }
         }
     }
 }
@@ -314,3 +342,8 @@ private fun Exception.asIssue(): DriveIssue = when (this) {
     is ApiException -> DriveIssue.Authorization
     else -> DriveIssue.Local
 }
+
+internal fun DriveUiState.libraryKey(): String? =
+    if (error == DriveIssue.WrongAccount || work in setOf(DriveWork.Picking, DriveWork.Authorizing,
+            DriveWork.WaitingConsent, DriveWork.Disconnecting, DriveWork.Loading)) null
+    else account?.accountKey

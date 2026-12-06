@@ -96,7 +96,7 @@ internal class PlaybackController(private val context: Context) {
 
     private fun summary(item: MediaItem, metadata: androidx.media3.common.MediaMetadata = item.mediaMetadata) =
         TrackSummary(item.mediaId, metadata.title?.toString() ?: item.mediaMetadata.title?.toString().orEmpty(),
-            metadata.artist?.toString() ?: context.getString(R.string.unknown_artist), TrackSource.GoogleDrive)
+            metadata.artist?.toString() ?: item.mediaMetadata.artist?.toString() ?: context.getString(R.string.unknown_artist), TrackSource.GoogleDrive)
 
     private fun publish() {
         val player = controller
