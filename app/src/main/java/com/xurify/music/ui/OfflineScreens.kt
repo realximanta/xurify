@@ -124,9 +124,13 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     Text("Downloads and storage", style = MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("Wi-Fi / unmetered downloads only", Modifier.weight(1f))
-        Switch(wifi, onCheckedChange = { wifi = it; settings.edit().putBoolean("wifi", it).apply(); refreshSync() })
+        Switch(wifi, onCheckedChange = { wifi = it; settings.edit().putBoolean("wifi", it).apply(); refreshSync()
+            scope.launch { withContext(Dispatchers.IO) {
+                val dao = DriveLibraryDb.open(context).drive()
+                dao.active()?.let { current -> OfflineDownloads.reconfigure(context, dao.tracks(current.accountKey)) }
+            } } })
     }
-    Text("Applies to newly queued jobs.")
+    Text("Changing this preference requeues pending downloads under the new network constraint.")
     Text("Downloaded audio: ${usage / (1024 * 1024)} MiB")
     Text("Streaming cache: ${streamBytes / (1024 * 1024)} MiB")
     OutlinedTextField(cacheMb, { cacheMb = it.filter(Char::isDigit).take(4) }, label = { Text("Streaming cache limit (MiB)") }, singleLine = true)
@@ -146,11 +150,12 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
             scope.launch {
                 if (PlaybackBoundary.blocked) return@launch
                 clearing = true
-                PlaybackBoundary.block()
+                PlaybackBoundary.block(accountChange = false)
+                val generation = PlaybackBoundary.generation
                 try { clearStreamingCache(context); message = "Streaming cache cleared." }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { message = "Cache could not be cleared. Try again." }
-                finally { PlaybackBoundary.allow(); clearing = false }
+                finally { PlaybackBoundary.allow(generation); clearing = false }
             }
         }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })

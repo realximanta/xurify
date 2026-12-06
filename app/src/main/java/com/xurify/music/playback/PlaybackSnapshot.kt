@@ -31,7 +31,7 @@ internal data class PlaybackSnapshot(
     }
 }
 
-internal fun sleepDeadline(now: Long, minutes: Int): Long =
+internal fun computeSleepDeadline(now: Long, minutes: Int): Long =
     if (minutes in 1..720) now + minutes * 60_000L else 0
 
 internal fun sleepExpired(deadline: Long, now: Long): Boolean = deadline > 0 && now >= deadline

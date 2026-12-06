@@ -88,7 +88,13 @@ internal class DriveViewModel(
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
         PlaybackBoundary.block()
-        state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false); AutoSync.stop(context, it.accountKey) }
+        try {
+            state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false); AutoSync.stop(context, it.accountKey) }
+        } catch (_: Exception) {
+            PlaybackBoundary.allow()
+            mutableState.update { it.copy(error = DriveIssue.Local) }
+            return null
+        }
         session = null
         mutableState.update {
             it.copy(work = DriveWork.Picking, error = null, cancelled = false, tracks = emptyList(), path = emptyList(),
@@ -319,6 +325,11 @@ internal class DriveViewModel(
     private suspend fun load(account: DriveAccount, status: DriveStatus, showTracks: Boolean = true) {
         val tracks = if (showTracks) dao.tracks(account.accountKey) else emptyList()
         mutableState.update { DriveUiState(account = account, status = status, work = it.work, tracks = tracks) }
+        if (showTracks && !PlaybackBoundary.accountBlocked) viewModelScope.launch {
+            try { OfflineDownloads.reconcile(context, tracks) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* pending jobs can be retried from Downloads */ }
+        }
     }
 
     private fun run(work: DriveWork, previous: DriveWork? = null, operation: suspend () -> Unit) {

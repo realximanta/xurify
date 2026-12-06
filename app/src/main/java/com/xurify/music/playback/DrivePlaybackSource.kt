@@ -33,6 +33,10 @@ internal object PlaybackBoundary {
         private set
     @Volatile var generation = 0L
         private set
+    @Volatile var accountBlocked = false
+        private set
+    @Volatile var accountGeneration = 0L
+        private set
     private val gate = Any()
     private var readers = 0
     var onBlock: (() -> Unit)? = null
@@ -41,12 +45,22 @@ internal object PlaybackBoundary {
     var onClearCache: (() -> Unit)? = null
     var onTrimCache: (() -> Unit)? = null
     var onCacheUsage: (() -> Long)? = null
-    fun block() {
-        synchronized(gate) { blocked = true; generation++ }
+    fun block(accountChange: Boolean = true) {
+        synchronized(gate) {
+            blocked = true
+            generation++
+            if (accountChange) { accountBlocked = true; accountGeneration++ }
+        }
         onBlock?.invoke()
     }
-    fun allow() {
-        val changed = synchronized(gate) { val wasBlocked = blocked; blocked = false; wasBlocked }
+    fun allow(expectedGeneration: Long? = null) {
+        val changed = synchronized(gate) {
+            if (expectedGeneration != null && expectedGeneration != generation) return@synchronized false
+            val wasBlocked = blocked
+            blocked = false
+            accountBlocked = false
+            wasBlocked
+        }
         if (changed) onAllow?.invoke()
     }
     fun beginRead(): Long = synchronized(gate) {
@@ -93,14 +107,17 @@ internal class DrivePlaybackAccess(
     private val dao: DriveDao,
     private val auth: GoogleDriveAuthorization,
     private val api: DriveApi,
+    private val forDownload: Boolean = false,
 ) {
     private val mutex = Mutex()
     @Volatile private var token: Pair<String, DriveToken>? = null
     private var generation = -1L
+    private fun blocked() = if (forDownload) PlaybackBoundary.accountBlocked else PlaybackBoundary.blocked
+    private fun currentGeneration() = if (forDownload) PlaybackBoundary.accountGeneration else PlaybackBoundary.generation
     fun clear() { token = null }
 
     suspend fun validate(spec: DataSpec): DriveAccount {
-        if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+        if (blocked()) throw PlaybackAccessException()
         val uri = spec.uri
         if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
             throw PlaybackAccessException()
@@ -108,7 +125,7 @@ internal class DrivePlaybackAccess(
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
         val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||
-            spec.key != playbackKey(key, file, track.revision) || PlaybackBoundary.blocked)
+            spec.key != playbackKey(key, file, track.revision) || blocked())
             throw PlaybackAccessException()
         return active
     }
@@ -120,7 +137,7 @@ internal class DrivePlaybackAccess(
 
     suspend fun tokenFor(spec: DataSpec, rejected: DriveToken? = null): DriveToken = mutex.withLock {
         val account = validate(spec)
-        val currentGeneration = PlaybackBoundary.generation
+        val currentGeneration = currentGeneration()
         if (generation != currentGeneration) { token = null; generation = currentGeneration }
         val cached = token?.takeIf { it.first == account.accountKey }?.second
         if (cached != null && cached !== rejected) return@withLock cached
@@ -135,7 +152,7 @@ internal class DrivePlaybackAccess(
             }
             api.identity(fresh).verifyAccount(account.email, account.accountKey)
             validate(spec)
-            if (currentGeneration != PlaybackBoundary.generation) throw PlaybackAccessException()
+            if (currentGeneration != currentGeneration()) throw PlaybackAccessException()
             token = account.accountKey to fresh
             fresh
         } catch (e: DriveFailure) {

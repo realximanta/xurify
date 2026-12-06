@@ -37,12 +37,12 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         val dao = DriveLibraryDb.open(applicationContext).drive()
         val account = dao.active()?.takeIf { it.accountKey == key && it.rootId == root } ?: return Result.success()
         if (!OfflineDownloads.settings(applicationContext).getBoolean("autoSync", false)) return Result.success()
-        val generation = PlaybackBoundary.generation
+        val generation = PlaybackBoundary.accountGeneration
         val auth = GoogleDriveAuthorization(applicationContext)
         val api = DriveApi()
         suspend fun verifyCurrent() {
             currentCoroutineContext().ensureActive()
-            if (isStopped || PlaybackBoundary.blocked || generation != PlaybackBoundary.generation ||
+            if (isStopped || PlaybackBoundary.accountBlocked || generation != PlaybackBoundary.generation ||
                 dao.active()?.let { it.accountKey == key && it.rootId == root } != true ||
                 !OfflineDownloads.settings(applicationContext).getBoolean("autoSync", false)) throw CancellationException()
         }

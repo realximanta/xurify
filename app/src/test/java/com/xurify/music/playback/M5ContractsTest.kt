@@ -25,12 +25,12 @@ class M5ContractsTest {
         assertFalse(initial.encode().contains("playWhenReady"))
     }
     @Test fun sleepTimerUsesElapsedTimeAndRejectsInvalidDuration() {
-        val deadline = sleepDeadline(1_000, 2)
+        val deadline = computeSleepDeadline(1_000, 2)
         assertEquals(121_000L, deadline)
         assertFalse(sleepExpired(deadline, 120_999))
         assertTrue(sleepExpired(deadline, 121_000))
         assertFalse(sleepExpired(0, Long.MAX_VALUE))
-        assertEquals(0L, sleepDeadline(1_000, 721))
+        assertEquals(0L, computeSleepDeadline(1_000, 721))
     }
     @Test fun updateComparisonIsNumericAndSkipsPrematureAndInvalidAssets() {
         fun release(tag: String, asset: Boolean, draft: Boolean = false, prerelease: Boolean = false, size: Long = 100) =

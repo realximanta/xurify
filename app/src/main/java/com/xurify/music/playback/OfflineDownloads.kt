@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -25,6 +26,8 @@ internal data class DownloadStatus(val state: String, val bytes: Long = 0, val t
 
 internal object OfflineDownloads {
     private val lock = Any()
+    private data class Transfer(val owner: String, val job: UUID, val call: Call)
+    private val transfers = mutableMapOf<String, Transfer>()
     private fun prefs(context: Context) = context.getSharedPreferences("offline-jobs", Context.MODE_PRIVATE)
     fun settings(context: Context) = context.getSharedPreferences("offline-settings", Context.MODE_PRIVATE)
     private fun accountTag(key: String) = "offline-" + playbackKey(key, "", null)
@@ -46,9 +49,11 @@ internal object OfflineDownloads {
             prefs(context).getLong(key + ".bytes", 0), track.bytes ?: 0)
     }
 
-    fun enqueue(context: Context, track: DriveTrack) = synchronized(lock) {
-        if (PlaybackBoundary.blocked || track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
+    fun enqueue(context: Context, track: DriveTrack, replace: Boolean = false) = synchronized(lock) {
+        if (PlaybackBoundary.accountBlocked || track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
         val key = id(track)
+        if (!replace && prefs(context).getString(key + ".state", "") in setOf("Queued", "Downloading")) return@synchronized
+        transfers.remove(key)?.call?.cancel()
         val request = OneTimeWorkRequestBuilder<OfflineDownloadWorker>()
             .setInputData(workDataOf("account" to track.accountKey, "file" to track.fileId, "revision" to track.revision.orEmpty()))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(
@@ -62,6 +67,7 @@ internal object OfflineDownloads {
     fun cancel(context: Context, track: DriveTrack) = synchronized(lock) {
         val key = id(track)
         if (valid(context, track) != null) return@synchronized
+        transfers.remove(key)?.call?.cancel()
         prefs(context).edit().remove(key + ".job").putString(key + ".state", "Cancelled").putLong(key + ".bytes", 0).commit()
         WorkManager.getInstance(context).cancelUniqueWork(key)
         dir(context, track.accountKey).listFiles()?.filter { it.name.startsWith(key + ".") && it.name.endsWith(".part") }?.forEach { it.delete() }
@@ -69,6 +75,7 @@ internal object OfflineDownloads {
 
     fun remove(context: Context, track: DriveTrack) = synchronized(lock) {
         val key = id(track)
+        transfers.remove(key)?.call?.cancel()
         prefs(context).edit().remove(key + ".job").remove(key + ".state").remove(key + ".bytes").remove(key + ".owner").commit()
         WorkManager.getInstance(context).cancelUniqueWork(key)
         dir(context, track.accountKey).listFiles()?.filter { it.name.startsWith(key + ".") }?.forEach { it.delete() }
@@ -76,6 +83,8 @@ internal object OfflineDownloads {
 
     fun stopAccount(context: Context, account: String, erase: Boolean) = synchronized(lock) {
         val tag = accountTag(account)
+        transfers.values.filter { it.owner == tag }.forEach { it.call.cancel() }
+        transfers.entries.removeAll { it.value.owner == tag }
         val p = prefs(context)
         val edit = p.edit()
         p.all.filter { it.key.endsWith(".owner") && it.value == tag }.keys.forEach { owner ->
@@ -90,6 +99,48 @@ internal object OfflineDownloads {
             val folder = dir(context, account)
             check(!folder.exists() || folder.deleteRecursively())
         } else dir(context, account).listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+    }
+
+    // Reconcile the tiny process-death gap between metadata commit and WorkManager enqueue.
+    // Do not recreate terminal failures or cancelled work.
+    suspend fun reconcile(context: Context, tracks: List<DriveTrack>) = withContext(Dispatchers.IO) {
+        for (track in tracks) {
+            currentCoroutineContext().ensureActive()
+            val key = id(track)
+            val job = synchronized(lock) {
+                if (prefs(context).getString(key + ".state", "") !in setOf("Queued", "Downloading")) null
+                else prefs(context).getString(key + ".job", null)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            } ?: continue
+            val info = WorkManager.getInstance(context).getWorkInfoById(job).get()
+            synchronized(lock) {
+                if (!current(context, track, job) || PlaybackBoundary.accountBlocked) return@synchronized
+                when {
+                    info == null -> enqueue(context, track, replace = true)
+                    info.state.isFinished && valid(context, track) == null ->
+                        progress(context, track, job, if (info.state == WorkInfo.State.CANCELLED) "Cancelled" else "Failed", 0)
+                }
+            }
+        }
+    }
+
+    fun reconfigure(context: Context, tracks: List<DriveTrack>) = synchronized(lock) {
+        for (track in tracks) {
+            if (status(context, track).state in setOf("Queued", "Downloading")) enqueue(context, track, replace = true)
+        }
+    }
+
+    internal fun attach(context: Context, track: DriveTrack, job: UUID, call: Call) = synchronized(lock) {
+        if (!current(context, track, job)) {
+            call.cancel()
+            throw CancellationException()
+        }
+        transfers.put(id(track), Transfer(accountTag(track.accountKey), job, call))?.call?.cancel()
+        Unit
+    }
+
+    internal fun detach(track: DriveTrack, job: UUID) = synchronized(lock) {
+        if (transfers[id(track)]?.job == job) transfers.remove(id(track))
+        Unit
     }
 
     fun usage(context: Context, account: String?): Long = synchronized(lock) {
@@ -135,11 +186,11 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         val dao = DriveLibraryDb.open(applicationContext).drive()
         val track = dao.track(key, file)?.takeIf { it.revision.orEmpty() == revision } ?: return@withContext Result.failure()
         val store = OfflineDownloads
-        suspend fun allowed(): Boolean = dao.active()?.accountKey == key && !PlaybackBoundary.blocked &&
+        suspend fun allowed(): Boolean = dao.active()?.accountKey == key && !PlaybackBoundary.accountBlocked &&
             dao.track(key, file)?.let { it.revision.orEmpty() == revision } == true && store.current(applicationContext, track, id)
         if (!allowed()) return@withContext Result.failure()
         val api = DriveApi()
-        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api)
+        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api, forDownload = true)
         val spec = DataSpec.Builder().setUri(Uri.parse(track.mediaItem().mediaId))
             .setKey(playbackKey(key, file, track.revision)).build()
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -151,8 +202,12 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             val remote = api.mediaRevision(token, file)
             if (remote.revision.orEmpty() != revision || remote.bytes != track.bytes) throw IOException("Remote revision changed")
             val digest = MessageDigest.getInstance("MD5")
-            fun request() = client.newCall(Request.Builder().url(driveMediaUrl(file))
-                .header("Authorization", "Bearer ${token.value}").header("Accept-Encoding", "identity").build()).execute()
+            fun request(): okhttp3.Response {
+                val call = client.newCall(Request.Builder().url(driveMediaUrl(file))
+                    .header("Authorization", "Bearer ${token.value}").header("Accept-Encoding", "identity").build())
+                store.attach(applicationContext, track, id, call)
+                return call.execute()
+            }
             var response = request()
             if (response.code == 401) {
                 response.close()
@@ -212,6 +267,7 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             store.progress(applicationContext, track, id, if (retry) "Queued" else "Failed", 0)
             if (retry) Result.retry() else Result.failure()
         } finally {
+            store.detach(track, id)
             partial?.delete()
         }
     }

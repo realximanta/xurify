@@ -172,6 +172,7 @@ class PlaybackService : MediaSessionService() {
             access.clear()
             recordedMediaId = null
             savePosition()
+            saveQueue(allowBlocked = true)
             sleepAtEnd = false
             sleepDeadline = 0
             player.setPauseAtEndOfMediaItems(false)
@@ -188,7 +189,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackBoundary.onSleep = { minutes, end ->
             sleepAtEnd = end
             player.setPauseAtEndOfMediaItems(end)
-            sleepDeadline = sleepDeadline(SystemClock.elapsedRealtime(), minutes)
+            sleepDeadline = computeSleepDeadline(SystemClock.elapsedRealtime(), minutes)
         }
         handler.post(save)
         handler.post(sleepCheck)
@@ -197,8 +198,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun queuePrefs() = getSharedPreferences("playback-queue", MODE_PRIVATE)
 
-    private fun saveQueue() {
-        if (PlaybackBoundary.blocked || restoring || player.mediaItemCount == 0) return
+    private fun saveQueue(allowBlocked: Boolean = false) {
+        if ((!allowBlocked && PlaybackBoundary.blocked) || restoring || player.mediaItemCount == 0) return
         val current = player.currentMediaItem ?: return
         val uri = Uri.parse(current.mediaId)
         val key = uri.pathSegments.firstOrNull() ?: return
