@@ -44,3 +44,6 @@ Update memory.md status when integration is verified.
 - Verify independent SAF-imported local music, source labels, download and storage screens, configurable streaming cache eviction and clearing; confirm imported audio and other account downloads remain on explicit disconnect.
 - Verify queue restoration without autoplay, position, shuffle/repeat flags and timed/end-of-track sleep, manual/opt-in periodic sync, About and opt-in update checks (exclude the premature v1.0.0).
 - Run all debug CI tasks and actual instrumentation; no skipped emulator accepted. Complete M6 device/security acceptance before the intended v1.0.1 release, which requires explicit owner approval.
+
+## M5 hosted verification update — 2026-12-06
+[CI run 47631169187](https://github.com/realximanta/xurify/actions/runs/47631169187) passed on `0281f34`: lint, unit tests, both debug APK builds, uncached Room v2 schema comparison and all nine Android 15 instrumentation tests (9 passed, 0 failures/errors/skips). Non-destructive migration runtime gate passed. PR #5 remains unmerged for owner review; physical-device and security acceptance remain M6 requirements. See TESTING.md and memory.md for evidence. Preserve v1.0.0; no signing, tags or publication until owner approval of the intended v1.0.1.
