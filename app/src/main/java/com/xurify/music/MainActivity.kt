@@ -20,6 +20,9 @@ import com.xurify.music.drive.libraryKey
 import com.xurify.music.drive.DriveTrack
 import android.net.Uri
 import com.xurify.music.playback.PlaybackController
+import com.xurify.music.playback.OfflineDownloads
+import com.xurify.music.ui.player.DownloadState
+import com.xurify.music.ui.player.TrackSource
 import com.xurify.music.ui.XurifyApp
 import com.xurify.music.ui.theme.XurifyTheme
 
@@ -55,7 +58,15 @@ class MainActivity : ComponentActivity() {
                 val track = library.tracks.firstOrNull {
                     it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
                 }
-                value.copy(favourite = track != null && track.fileId in library.favourites, libraryActionsEnabled = track != null)
+                val status = track?.let { OfflineDownloads.status(applicationContext, it).state }
+                value.copy(favourite = track != null && track.fileId in library.favourites, libraryActionsEnabled = track != null,
+                    track = value.track.copy(source = if (status == "Complete") TrackSource.Downloaded else TrackSource.GoogleDrive),
+                    download = when {
+                        status == "Complete" -> DownloadState.Complete
+                        status == "Queued" || status == "Downloading" -> DownloadState.Pending
+                        track?.bytes?.let { it > 0 } == true -> DownloadState.Available
+                        else -> DownloadState.Unavailable
+                    })
             }
             val playerReady by playback.ready.collectAsStateWithLifecycle()
             val consent by drive.consentRequest.collectAsStateWithLifecycle()
@@ -74,11 +85,10 @@ class MainActivity : ComponentActivity() {
             XurifyTheme {
                 XurifyApp(drive = state, driveActions = drive, player = player, library = library,
                     onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
-                    onPlayTracks = if (playerReady && key != null && state.work == null && state.status != DriveStatus.Reauthorize) {
+                    onPlayTracks = if (playerReady && key != null && state.work == null) {
                         { queue: List<DriveTrack>, track: DriveTrack ->
                             val current = drive.state.value
-                            if (current.libraryKey() == track.accountKey && current.work == null &&
-                                current.status != DriveStatus.Reauthorize) playback.play(queue, track)
+                            if (current.libraryKey() == track.accountKey && current.work == null) playback.play(queue, track)
                         }
                     } else null,
                     onChooseAccount = {
