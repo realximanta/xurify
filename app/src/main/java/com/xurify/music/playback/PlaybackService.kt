@@ -146,7 +146,8 @@ class PlaybackService : MediaSessionService() {
                     // MediaController can send items without LocalConfiguration across the session boundary.
                     val items = mediaItems.mapNotNull { item ->
                         val uri = Uri.parse(item.mediaId)
-                        if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
+                        if (uri.scheme != "xurify" || uri.authority !in setOf("drive", "local") || uri.pathSegments.size != 2 ||
+                            (uri.authority == "local" && uri.pathSegments[0] != LOCAL_ACCOUNT))
                             null
                         else item.buildUpon().setUri(uri).setCustomCacheKey(
                             playbackKey(uri.pathSegments[0], uri.pathSegments[1], uri.getQueryParameter("revision"))
@@ -198,22 +199,26 @@ class PlaybackService : MediaSessionService() {
         val snapshot = JSONObject().put("items", ids).put("current", current.mediaId)
             .put("position", player.currentPosition.coerceAtLeast(0))
             .put("shuffle", player.shuffleModeEnabled).put("repeat", player.repeatMode)
-        queuePrefs().edit().putString(playbackKey(key, "queue", null), snapshot.toString()).apply()
+        queuePrefs().edit().putString("last-source", if (key == LOCAL_ACCOUNT) "local" else "drive")
+            .putString(playbackKey(key, "queue", null), snapshot.toString()).apply()
     }
 
     private fun restoreQueue(db: DriveLibraryDb) {
         val generation = PlaybackBoundary.generation
         libraryScope.launch {
             try {
-                val account = db.drive().active() ?: return@launch
-                val raw = queuePrefs().getString(playbackKey(account.accountKey, "queue", null), null) ?: return@launch
+                val local = queuePrefs().getString("last-source", "drive") == "local"
+                val key = if (local) LOCAL_ACCOUNT else db.drive().active()?.accountKey ?: return@launch
+                val raw = queuePrefs().getString(playbackKey(key, "queue", null), null) ?: return@launch
                 val snapshot = JSONObject(raw)
-                val available = db.drive().tracks(account.accountKey).map { it.mediaItem() }.associateBy { it.mediaId }
+                val tracks = if (local) kotlinx.coroutines.withContext(Dispatchers.IO) { LocalMusic.tracks(this@PlaybackService) }
+                    else db.drive().tracks(key)
+                val available = tracks.map { it.mediaItem() }.associateBy { it.mediaId }
                 val ids = snapshot.getJSONArray("items")
                 val items = (0 until ids.length()).mapNotNull { available[ids.getString(it)] }
                 val index = items.indexOfFirst { it.mediaId == snapshot.getString("current") }
                 if (index < 0 || player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
-                    generation != PlaybackBoundary.generation || db.drive().active()?.accountKey != account.accountKey) return@launch
+                    generation != PlaybackBoundary.generation || (!local && db.drive().active()?.accountKey != key)) return@launch
                 restoring = true
                 try {
                     player.playWhenReady = false
