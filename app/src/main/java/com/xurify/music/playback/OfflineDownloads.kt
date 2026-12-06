@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,7 @@ internal object OfflineDownloads {
     }
 
     fun enqueue(context: Context, track: DriveTrack) = synchronized(lock) {
-        if (track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
+        if (PlaybackBoundary.blocked || track.bytes == null || track.bytes <= 0 || valid(context, track) != null) return@synchronized
         val key = id(track)
         val request = OneTimeWorkRequestBuilder<OfflineDownloadWorker>()
             .setInputData(workDataOf("account" to track.accountKey, "file" to track.fileId, "revision" to track.revision.orEmpty()))
@@ -134,7 +135,8 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         suspend fun allowed(): Boolean = dao.active()?.accountKey == key && !PlaybackBoundary.blocked &&
             dao.track(key, file)?.revision.orEmpty() == revision && store.current(applicationContext, track, id)
         if (!allowed()) return@withContext Result.failure()
-        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), DriveApi())
+        val api = DriveApi()
+        val access = DrivePlaybackAccess(dao, GoogleDriveAuthorization(applicationContext), api)
         val spec = DataSpec.Builder().setUri(Uri.parse(track.mediaItem().mediaId))
             .setKey(playbackKey(key, file, track.revision)).build()
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -143,6 +145,9 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         try {
             if (!store.progress(applicationContext, track, id, "Downloading", 0)) return@withContext Result.failure()
             var token = access.tokenFor(spec)
+            val remote = api.mediaRevision(token, file)
+            if (remote.revision.orEmpty() != revision || remote.bytes != track.bytes) throw IOException("Remote revision changed")
+            val digest = MessageDigest.getInstance("MD5")
             fun request() = client.newCall(Request.Builder().url(driveMediaUrl(file))
                 .header("Authorization", "Bearer ${token.value}").header("Accept-Encoding", "identity").build()).execute()
             var response = request()
@@ -172,6 +177,7 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                             count += n
                             if (count > expected) throw IOException("Size mismatch")
                             output.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
                             if (count - last >= 256 * 1024) {
                                 if (!store.progress(applicationContext, track, id, "Downloading", count)) throw CancellationException()
                                 last = count
@@ -182,6 +188,9 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                     output.fd.sync()
                 }
             }
+            val md5 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (remote.md5 != null && !remote.md5.equals(md5, ignoreCase = true)) throw IOException("Checksum mismatch")
+            if (api.mediaRevision(token, file) != remote) throw IOException("Remote revision changed")
             if (!allowed() || !store.publish(applicationContext, track, id, checkNotNull(partial))) throw CancellationException()
             Result.success()
         } catch (e: CancellationException) {
