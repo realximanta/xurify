@@ -49,10 +49,13 @@ internal object LocalMusic {
             stream.use { input ->
                 FileOutputStream(partial).use { output ->
                     val buffer = ByteArray(64 * 1024)
+                    var count = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val n = input.read(buffer)
                         if (n < 0) break
+                        count += n
+                        if (count > 1024L * 1024 * 1024) throw IOException("Local audio exceeds 1 GiB")
                         if (dir.usableSpace < n + 1024 * 1024L) throw IOException("Insufficient storage")
                         output.write(buffer, 0, n)
                     }
@@ -69,9 +72,9 @@ internal object LocalMusic {
                     metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
                     metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM))
             } finally { metadata.release() }
-            val title = tags[0]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').ifBlank { name }
+            val title = (tags[0]?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').ifBlank { name }).take(512)
             val record = JSONObject().put("title", title).put("mime", mime).put("size", partial.length())
-                .put("artist", tags[1].orEmpty()).put("album", tags[2].orEmpty())
+                .put("artist", tags[1].orEmpty().take(512)).put("album", tags[2].orEmpty().take(512))
             check(partial.renameTo(final))
             if (!prefs(context).edit().putString(id, record.toString()).commit()) {
                 final.delete()

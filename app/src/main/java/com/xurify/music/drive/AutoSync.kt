@@ -42,7 +42,7 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         val api = DriveApi()
         suspend fun verifyCurrent() {
             currentCoroutineContext().ensureActive()
-            if (isStopped || PlaybackBoundary.accountBlocked || generation != PlaybackBoundary.generation ||
+            if (isStopped || PlaybackBoundary.accountBlocked || generation != PlaybackBoundary.accountGeneration ||
                 dao.active()?.let { it.accountKey == key && it.rootId == root } != true ||
                 !OfflineDownloads.settings(applicationContext).getBoolean("autoSync", false)) throw CancellationException()
         }

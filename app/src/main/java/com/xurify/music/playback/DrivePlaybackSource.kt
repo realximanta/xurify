@@ -78,8 +78,11 @@ internal fun playbackKey(account: String, file: String, revision: String?): Stri
         .joinToString("") { "%02x".format(it) }
 }
 
-internal fun driveMediaUrl(file: String): String = "https://www.googleapis.com/drive/v3/files/"
-    .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
+internal fun driveMediaUrl(file: String): String {
+    require(file.isNotBlank() && file != "." && file != "..") { "Invalid Drive file identifier" }
+    return "https://www.googleapis.com/drive/v3/files/"
+        .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
+}
 
 internal fun DriveTrack.mediaItem(): MediaItem {
     val uri = Uri.Builder().scheme("xurify").authority(if (accountKey == LOCAL_ACCOUNT) "local" else "drive")
@@ -122,6 +125,7 @@ internal class DrivePlaybackAccess(
         if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
             throw PlaybackAccessException()
         val (key, file) = uri.pathSegments
+        if (file.isBlank() || file == "." || file == "..") throw PlaybackAccessException()
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
         val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||

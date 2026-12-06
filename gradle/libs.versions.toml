@@ -15,7 +15,7 @@ room = "2.8.4"
 lifecycle = "2.9.4"
 coroutines = "1.10.2"
 google-auth = "21.4.0"
-okhttp = "4.12.0"
+okhttp = "4.12.1"
 json-test = "20250517"
 
 media3 = "1.8.0"

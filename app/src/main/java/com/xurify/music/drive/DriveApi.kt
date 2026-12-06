@@ -128,6 +128,7 @@ internal class DriveApi(
         query: Map<String, String>,
         parse: (JSONObject) -> T,
     ): T {
+        if (path.any { it.isBlank() || it == "." || it == ".." }) throw DriveFailure(DriveIssue.InvalidResponse)
         val url = base.newBuilder().apply {
             path.forEach { addPathSegment(it) }
             query.forEach { (key, value) -> addQueryParameter(key, value) }

@@ -33,11 +33,17 @@ class M5ContractsTest {
         assertEquals(0L, computeSleepDeadline(1_000, 721))
     }
     @Test fun updateComparisonIsNumericAndSkipsPrematureAndInvalidAssets() {
-        fun release(tag: String, asset: Boolean, draft: Boolean = false, prerelease: Boolean = false, size: Long = 100) =
-            JSONObject().put("tag_name", tag).put("draft", draft).put("prerelease", prerelease).put("assets",
-                if (!asset) JSONArray() else JSONArray().put(JSONObject().put("name", "Xurify.apk")
-                    .put("state", "uploaded").put("size", size)
-                    .put("browser_download_url", "https://github.com/realximanta/xurify/releases/download/$tag/Xurify.apk")))
+        fun release(tag: String, asset: Boolean, draft: Boolean = false, prerelease: Boolean = false, size: Long = 100,
+            checksum: Boolean = true, trusted: Boolean = true): JSONObject {
+            val name = "Xurify-$tag.apk"
+            fun upload(file: String) = JSONObject().put("name", file).put("state", "uploaded").put("size", size)
+                .put("browser_download_url", (if (trusted) "https://github.com/realximanta/xurify" else "https://example.test") +
+                    "/releases/download/$tag/$file")
+            val assets = JSONArray()
+            if (asset) assets.put(upload(name))
+            if (checksum) assets.put(upload("$name.sha256"))
+            return JSONObject().put("tag_name", tag).put("draft", draft).put("prerelease", prerelease).put("assets", assets)
+        }
         val data = JSONArray().put(release("v1.0.0", false)).put(release("v1.0.1", true))
             .put(release("v1.0.10", true)).put(release("v2.0.0", true, draft = true))
             .put(release("v3.0.0", true, prerelease = true)).put(release("v4.0.0", true, size = 0))
@@ -46,5 +52,11 @@ class M5ContractsTest {
         assertNull(newestApkRelease(JSONArray().put(release("v1.0.0", true)), "0.2.0-dev"))
         assertNull(releaseVersion("v01.0.1"))
         assertNull(releaseVersion("v2147483648.0.1"))
+        assertNull(releaseVersion("v1.100.0"))
+        assertNull(releaseVersion("v210000.0.0"))
+        assertNull(newestApkRelease(data, "1.0.1", installedCode = 10010))
+        assertNull(newestApkRelease(JSONArray().put(release("v1.0.2", true, checksum = false)), "1.0.1"))
+        assertNull(newestApkRelease(JSONArray().put(release("v1.0.2", true, trusted = false)), "1.0.1"))
+        assertEquals(10001, releaseVersion("v1.0.1")!!.code)
     }
 }

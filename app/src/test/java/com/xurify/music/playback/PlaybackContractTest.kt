@@ -23,6 +23,24 @@ class PlaybackContractTest {
         assertEquals("media", url.queryParameter("alt"))
     }
 
+    @Test fun dotSegmentsCannotEscapeDriveFileEndpoint() {
+        listOf("", ".", "..").forEach { id ->
+            assertTrue(runCatching { driveMediaUrl(id) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
+    @Test fun cacheOnlyBoundaryDoesNotInvalidateAccountGeneration() {
+        val before = PlaybackBoundary.accountGeneration
+        PlaybackBoundary.block(accountChange = false)
+        try {
+            assertEquals(before, PlaybackBoundary.accountGeneration)
+            assertTrue(PlaybackBoundary.blocked)
+        } finally { PlaybackBoundary.allow() }
+        PlaybackBoundary.block()
+        try { assertEquals(before + 1, PlaybackBoundary.accountGeneration) }
+        finally { PlaybackBoundary.allow() }
+    }
+
     @Test fun repeatCyclesOffAllOne() {
         assertEquals(Player.REPEAT_MODE_ALL, nextRepeat(Player.REPEAT_MODE_OFF))
         assertEquals(Player.REPEAT_MODE_ONE, nextRepeat(Player.REPEAT_MODE_ALL))
