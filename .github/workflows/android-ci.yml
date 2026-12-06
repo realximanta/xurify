@@ -29,6 +29,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4; validates wrapper
       - name: Install Android SDK platform
         run: bash scripts/install-android-sdk.sh
+      - name: Record Guava dependency paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/build/reports/security
+          for configuration in debugRuntimeClasspath releaseRuntimeClasspath; do
+            ./gradlew --no-daemon --no-configuration-cache :app:dependencyInsight \
+              --dependency com.google.guava:guava --configuration "$configuration" \
+              | tee "app/build/reports/security/guava-$configuration.txt"
+            grep -Eq '^com\.google\.guava:guava:33\.7\.2-android([[:space:]]|$)' \
+              "app/build/reports/security/guava-$configuration.txt"
+          done
       - name: Verify debug build
         run: |
           bash scripts/test-release-version.sh

@@ -16,12 +16,15 @@ lifecycle = "2.9.4"
 coroutines = "1.10.2"
 google-auth = "21.4.0"
 okhttp = "4.12.1"
+# First Android release fixing GHSA-xxph-c9ww-hj94 / CVE-2026-102554.
+guava = { strictly = "33.7.2-android" }
 json-test = "20250517"
 
 media3 = "1.8.0"
 work = "2.10.5"
 
 [libraries]
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 androidx-work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
