@@ -91,6 +91,14 @@ internal abstract class DriveDao {
     }
 
     @Transaction
+    open suspend fun replaceIfRoot(key: String, root: String, folder: DriveFolder,
+        tracks: List<DriveTrack>, timestamp: Long): DriveAccount {
+        if (active()?.let { it.accountKey == key && it.rootId == root } != true)
+            throw DriveFailure(DriveIssue.WrongAccount)
+        return replace(key, folder, tracks, timestamp)
+    }
+
+    @Transaction
     open suspend fun replace(
         key: String,
         folder: DriveFolder,
