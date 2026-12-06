@@ -1,6 +1,6 @@
 # Development plan and agent work packages
 
-Status: M1–M3 merged; Android CI succeeded on main at 817c7f9 (run 47611024057). M4 implementation is in a separate review branch; CI and device/visual acceptance remain open. M5 and M6 follow after M4 review. Owner controls tags and secrets; preserve the premature v1.0.0 release/tag and never reuse them. No APK delivery to the brother until M4–M6 are complete; no release without explicit owner approval.
+Status: M0–M4 merged; Android CI succeeded on main at 8e6bac6 (run 47618150110). M5 implementation is on PR #5; compiler-generated Room v2 schema committed from CI run 47618692121. Migration instrumentation and M5 CI acceptance remain open. M6 follows owner review. Owner controls tags and secrets; preserve the premature v1.0.0 release/tag and never reuse them. No APK delivery to the brother until M4–M6 are complete; no release without explicit owner approval.
 
 | Milestone | Deliverable | Dependencies | Exit criteria |
 |---|---|---|---|
@@ -36,3 +36,11 @@ Update memory.md status when integration is verified.
 - Reactive library and native-script search; metadata artist/album groups populated only from available tags during playback; actual sort and filter criteria. Play the selected collection using the single Media3 controller.
 - Validate create/rename/delete, add/remove/reorder, account switch/disconnect, favourite state across surfaces and history privacy; verify repeated playback and clear-history behavior.
 - Run the Android CI lint/unit/debug APK/instrumentation compilation tasks, then execute instrumentation on a supported emulator/device. Commit the generated Room v2 schema and review the migration. Confirm visual layout at 360/393dp, large font and TalkBack. M4 is not accepted until these checks are evidenced.
+
+
+## M5 review checklist
+- Individual/playlist downloads with WorkManager, byte progress, cancellation, retry and removal; confirm queue survives process death and no partial file is offered for playback.
+- Verify private file length, source revision and available checksum; offline playback should never require a new access token for a valid copy. Test interrupted and insufficient-storage downloads, reauthorization, Wi-Fi constraint changes and stale workers after disconnect.
+- Verify independent SAF-imported local music, source labels, download and storage screens, configurable streaming cache eviction and clearing; confirm imported audio and other account downloads remain on explicit disconnect.
+- Verify queue restoration without autoplay, position, shuffle/repeat flags and timed/end-of-track sleep, manual/opt-in periodic sync, About and opt-in update checks (exclude the premature v1.0.0).
+- Run all debug CI tasks and actual instrumentation; no skipped emulator accepted. Complete M6 device/security acceptance before the intended v1.0.1 release, which requires explicit owner approval.
