@@ -3,6 +3,8 @@
 package com.xurify.music.playback
 
 import android.net.Uri
+import android.content.Context
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -92,6 +94,11 @@ internal class DrivePlaybackAccess(
         return active
     }
 
+    suspend fun trackFor(spec: DataSpec): DriveTrack {
+        val account = validate(spec)
+        return dao.track(account.accountKey, spec.uri.pathSegments[1]) ?: throw PlaybackAccessException()
+    }
+
     suspend fun tokenFor(spec: DataSpec, rejected: DriveToken? = null): DriveToken = mutex.withLock {
         val account = validate(spec)
         val currentGeneration = PlaybackBoundary.generation
@@ -123,7 +130,7 @@ internal class DrivePlaybackAccess(
 }
 
 @UnstableApi
-internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataSource.Factory {
+internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, context: Context? = null): DataSource.Factory {
     val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
@@ -163,9 +170,34 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
     }
     val cached = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
     // Check account, current revision and membership even for a fully cached read.
-    return ResolvingDataSource.Factory(cached) { spec ->
+    val guardedCache = ResolvingDataSource.Factory(cached) { spec ->
         blockingAccess(10_000) { access.validate(spec) }
         spec
+    }
+    if (context == null) return guardedCache
+    return DataSource.Factory {
+        val fallback = guardedCache.createDataSource()
+        val local = FileDataSource()
+        object : DataSource by fallback {
+            private var delegate: DataSource = fallback
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                fallback.addTransferListener(transferListener)
+                local.addTransferListener(transferListener)
+            }
+            override fun open(dataSpec: DataSpec): Long {
+                val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
+                val file = OfflineDownloads.valid(context, track)
+                delegate = if (file != null) local else fallback
+                return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+                return delegate.read(buffer, offset, length)
+            }
+            override fun getUri(): Uri? = delegate.uri
+            override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+            override fun close() = delegate.close()
+        }
     }
 }
 
