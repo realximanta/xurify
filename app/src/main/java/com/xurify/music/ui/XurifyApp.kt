@@ -83,6 +83,7 @@ private const val PLAYER = "player"
 private const val HISTORY = "history"
 private const val ARTISTS = "artists"
 private const val ALBUMS = "albums"
+private const val LOCAL = "local"
 
 internal enum class MainDestination(
     val route: String,
@@ -109,6 +110,7 @@ internal fun XurifyApp(
     onQueueTrack: (Int) -> Unit = {},
     library: LibrarySnapshot = LibrarySnapshot(),
     onPlayTracks: PlayTracks? = null,
+    onPlayLocal: PlayTracks? = null,
 ) {
     val context = LocalContext.current
     var showQueue by rememberSaveable(library.accountKey) { mutableStateOf(false) }
@@ -142,6 +144,7 @@ internal fun XurifyApp(
     val latestLibrary by rememberUpdatedState(effective)
     val latestEdit by rememberUpdatedState(edit)
     val latestPlay by rememberUpdatedState(play)
+    val latestLocal by rememberUpdatedState(onPlayLocal)
     val latestPlayer by rememberUpdatedState(player)
     val latestPlayerAction by rememberUpdatedState(playerAction)
     val latestHome by rememberUpdatedState(home)
@@ -207,6 +210,9 @@ internal fun XurifyApp(
                         Collection.entries.forEach { collection ->
                             CollectionTile(collection, { nav.open(collection.route) }, Modifier.fillMaxWidth())
                         }
+                        Surface(onClick = { nav.open(LOCAL) }, shape = RoundedCornerShape(12.dp), color = XurifyColors.Tile) {
+                            Text("Local music", Modifier.fillMaxWidth().padding(16.dp))
+                        }
                         SettingsRow(R.string.library_artists) { nav.open(ARTISTS) }
                         SettingsRow(R.string.library_albums) { nav.open(ALBUMS) }
                         SettingsRow(R.string.library_history) { nav.open(HISTORY) }
@@ -222,6 +228,9 @@ internal fun XurifyApp(
                 }
                 composable(DRIVE) {
                     DriveScreen(latestDrive, latestActions, latestChoose, onBack = { nav.popBackStack() })
+                }
+                composable(LOCAL) {
+                    TextScreen(R.string.local, onBack = { nav.popBackStack() }) { LocalMusicContent(latestLocal) }
                 }
                 composable(ABOUT) {
                     TextScreen(R.string.about, onBack = { nav.popBackStack() }) {
