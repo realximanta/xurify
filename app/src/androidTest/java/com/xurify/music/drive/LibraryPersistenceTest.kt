@@ -31,7 +31,9 @@ class LibraryPersistenceTest {
         fun open() = Room.databaseBuilder(context, DriveLibraryDb::class.java, name)
             .addMigrations(DriveLibraryDb.MIGRATION_1_2).build()
         try {
-            open().use { db ->
+            val firstDb = open()
+            try {
+                val db = firstDb
                 val drive = db.drive()
                 val library = db.library()
                 val original = drive.tracks("a").single()
@@ -57,8 +59,10 @@ class LibraryPersistenceTest {
                 library.createWithTrack("b", "p", "Other mix", "1")
                 library.toggleFavourite("b", "1")
                 drive.activate(DriveIdentity("a", "a@example.test"))
-            }
-            open().use { db ->
+            } finally { firstDb.close() }
+            val secondDb = open()
+            try {
+                val db = secondDb
                 val library = db.library()
                 val snapshot = library.observe("a").first()
                 assertEquals("Renamed", snapshot.playlists.single().name)
@@ -75,7 +79,7 @@ class LibraryPersistenceTest {
                 db.drive().removeAccount("a")
                 assertTrue(library.observe("a").first().favourites.isEmpty())
                 assertEquals(setOf("1"), library.observe("b").first().favourites)
-            }
+            } finally { secondDb.close() }
         } finally {
             context.deleteDatabase(name)
         }

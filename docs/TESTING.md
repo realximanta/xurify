@@ -22,3 +22,9 @@ P0/P1 requirements in PRODUCT_REQUIREMENTS completed or explicit owner-approved 
 
 ## M3 review checklist
 Added JVM contract tests for cache-key isolation, revision invalidation, trusted encoded media URL, repeat cycling and configured cache capacity. CI must execute lint, unit tests, debug APK and instrumentation compilation; actual M3 results are pending. A synthetic 206 Range instrumentation test checks the Media3/OkHttp request and received bytes. Execute it and add/run integrated 401 retry tests, no auth on redirects, disconnect while buffering, cache eviction and network interruption tests before accepting M3. Test embedded artwork, seek, queue, background/notification controls, headphone unplug, resume by track selection and real OAuth on both devices with the production certificate. No release until verified.
+
+## M4 review checklist
+- JVM: LibrarySearchTest covers Assamese/Hindi, NFC English equivalents, multi-term metadata matching, real sorts/filters and ordered collection/recent projection.
+- Instrumentation: LibraryPersistenceTest creates the v1 schema with a fixture, opens through the actual migration, verifies rescan, reorder, rename, duplicate prevention, favourites, history, stale-account writes, reopen and cascade deletion. XurifyAppTest covers collection navigation and playlist queue order.
+- Run connectedDebugAndroidTest in addition to CI compilation. Confirm history is not recorded for failed play or buffering, ordinary pause/resume is not a second play, and clearing history while playing does not immediately recreate it.
+- Verify account switching while a playlist/track dialog is open, overlapping file IDs, Unicode search in both accounts, screen-reader labels and large text. Existing v1.0.0 release/tag must remain untouched. Do not use a public signed artifact for acceptance.
