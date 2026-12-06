@@ -1,6 +1,7 @@
 package com.xurify.music.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -217,6 +218,7 @@ internal fun TrackListScreen(
     tracks: List<DriveTrack>,
     @StringRes empty: Int,
     onBack: (() -> Unit)? = null,
+    onTrack: ((DriveTrack) -> Unit)? = null,
     content: @Composable () -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -224,12 +226,15 @@ internal fun TrackListScreen(
             LibraryHeading(title, onBack)
             content()
             Column(Modifier.padding(vertical = 12.dp)) {
-                DriveMessage(if (tracks.isEmpty()) empty else R.string.drive_playback_pending)
+                if (tracks.isEmpty()) DriveMessage(empty)
+                else if (onTrack == null) DriveMessage(R.string.playback_unavailable)
             }
         }
         items(tracks, key = { it.fileId }) { track ->
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 6.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .then(if (onTrack != null) Modifier.clickable { onTrack(track) } else Modifier)
+                    .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {

@@ -48,7 +48,8 @@
         <item quantity="other">%1$d tracks indexed</item>
     </plurals>
     <string name="drive_no_match">No songs match your search.</string>
-    <string name="drive_playback_pending">These files are indexed. Audio playback is not available in this build.</string>
+    <string name="playback_unavailable">Playback is currently unavailable. Check your connection or reconnect Google Drive.</string>
+    <string name="unknown_artist">Unknown artist</string>
     <string name="drive_authorization_error">Google authorization is needed. Reconnect the selected account and try again.</string>
     <string name="drive_wrong_account">Google Drive returned a different account. Choose your intended music account again.</string>
     <string name="drive_denied">Google Drive denied access. Check the account, Drive API setup, and folder permissions.</string>
@@ -86,6 +87,6 @@
     <string name="downloaded">Downloaded</string>
     <string name="unknown_duration">--:--</string>
     <string name="buffering">Buffering</string>
-    <string name="playback_error">Couldn’t play this track.</string>
+    <string name="playback_error">Couldn’t play this track. Check your connection, retry, or reconnect Google Drive.</string>
     <string name="retry">Retry</string>
 </resources>

@@ -36,6 +36,10 @@ internal data class PlayerState(
     val download: DownloadState = DownloadState.Unavailable,
     val canSkipPrevious: Boolean = false,
     val canSkipNext: Boolean = false,
+    val artwork: ByteArray? = null,
+    val queue: List<TrackSummary> = emptyList(),
+    val queueIndex: Int = 0,
+    val libraryActionsEnabled: Boolean = true,
 )
 
 internal sealed interface PlayerAction {

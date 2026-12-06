@@ -108,7 +108,10 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
     val upstream = DataSource.Factory {
         val delegate = OkHttpDataSource.Factory(http).createDataSource()
         object : DataSource by delegate {
+            private var originalUri: Uri? = null
+            override fun getUri(): Uri? = originalUri
             override fun open(dataSpec: DataSpec): Long {
+                originalUri = dataSpec.uri
                 fun openWith(token: DriveToken): Long {
                     val url = driveMediaUrl(dataSpec.uri.pathSegments[1])
                     val request = dataSpec.buildUpon().setUri(Uri.parse(url))
@@ -120,13 +123,15 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
                 return try {
                     openWith(token)
                 } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                    if (e.responseCode != 401) throw e
+                    if (e.responseCode != 401) throw IOException("Drive media HTTP ${e.responseCode}")
                     delegate.close()
                     val fresh = runBlocking { withTimeout(30_000) { access.tokenFor(dataSpec, token) } }
                     try { openWith(fresh) } catch (second: HttpDataSource.InvalidResponseCodeException) {
                         if (second.responseCode == 401) throw PlaybackAuthorizationException()
-                        throw second
+                        throw IOException("Drive media HTTP ${second.responseCode}")
                     }
+                } catch (_: IOException) {
+                    throw IOException("Drive media connection failed")
                 }
             }
         }
