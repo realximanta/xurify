@@ -33,6 +33,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import android.os.SystemClock
 
 internal const val STREAM_CACHE_BYTES = 128L * 1024 * 1024
 
@@ -43,10 +46,22 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var recordedMediaId: String? = null
+    private var restoring = false
+    private var sleepDeadline = 0L
+    private var sleepAtEnd = false
+    private val sleepCheck = object : Runnable {
+        override fun run() {
+            if (sleepDeadline > 0 && SystemClock.elapsedRealtime() >= sleepDeadline) {
+                player.pause(); sleepDeadline = 0
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val save = object : Runnable {
         override fun run() {
             savePosition()
+            saveQueue()
             handler.postDelayed(this, 5_000)
         }
     }
@@ -77,7 +92,17 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) savePosition() }
 
             override fun onEvents(player: Player, events: Player.Events) {
-                if (PlaybackBoundary.blocked) return
+                if (PlaybackBoundary.blocked || restoring) return
+                if (sleepAtEnd && (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                        player.playbackState == Player.STATE_ENDED)) {
+                    player.pause()
+                    sleepAtEnd = false
+                }
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
+                    events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                    events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                    events.contains(Player.EVENT_REPEAT_MODE_CHANGED) ||
+                    events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) saveQueue()
                 val id = player.currentMediaItem?.mediaId ?: run { recordedMediaId = null; return }
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) recordedMediaId = null
                 val record = player.isPlaying && recordedMediaId != id
@@ -144,10 +169,59 @@ class PlaybackService : MediaSessionService() {
             access.clear()
             recordedMediaId = null
             savePosition()
+            sleepAtEnd = false
+            sleepDeadline = 0
             player.stop()
             player.clearMediaItems()
         }
+        PlaybackBoundary.onSleep = { minutes, end ->
+            sleepAtEnd = end
+            sleepDeadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0
+        }
         handler.post(save)
+        handler.post(sleepCheck)
+        restoreQueue(db)
+    }
+
+    private fun queuePrefs() = getSharedPreferences("playback-queue", MODE_PRIVATE)
+
+    private fun saveQueue() {
+        if (PlaybackBoundary.blocked || restoring || player.mediaItemCount == 0) return
+        val current = player.currentMediaItem ?: return
+        val uri = Uri.parse(current.mediaId)
+        val key = uri.pathSegments.firstOrNull() ?: return
+        val ids = JSONArray()
+        for (i in 0 until player.mediaItemCount) ids.put(player.getMediaItemAt(i).mediaId)
+        val snapshot = JSONObject().put("items", ids).put("current", current.mediaId)
+            .put("position", player.currentPosition.coerceAtLeast(0))
+            .put("shuffle", player.shuffleModeEnabled).put("repeat", player.repeatMode)
+        queuePrefs().edit().putString(playbackKey(key, "queue", null), snapshot.toString()).apply()
+    }
+
+    private fun restoreQueue(db: DriveLibraryDb) {
+        val generation = PlaybackBoundary.generation
+        libraryScope.launch {
+            try {
+                val account = db.drive().active() ?: return@launch
+                val raw = queuePrefs().getString(playbackKey(account.accountKey, "queue", null), null) ?: return@launch
+                val snapshot = JSONObject(raw)
+                val available = db.drive().tracks(account.accountKey).map { it.mediaItem() }.associateBy { it.mediaId }
+                val ids = snapshot.getJSONArray("items")
+                val items = (0 until ids.length()).mapNotNull { available[ids.getString(it)] }
+                val index = items.indexOfFirst { it.mediaId == snapshot.getString("current") }
+                if (index < 0 || player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
+                    generation != PlaybackBoundary.generation || db.drive().active()?.accountKey != account.accountKey) return@launch
+                restoring = true
+                try {
+                    player.playWhenReady = false
+                    player.setMediaItems(items, index, snapshot.optLong("position").coerceAtLeast(0))
+                    player.shuffleModeEnabled = snapshot.optBoolean("shuffle")
+                    player.repeatMode = snapshot.optInt("repeat").coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
+                    // Do not prepare or contact Drive until a deliberate play request.
+                } finally { restoring = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* corrupt snapshot is ignored */ }
+        }
     }
 
     private fun storePosition(id: String, position: Long) {
@@ -164,6 +238,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackBoundary.onBlock = null
+        PlaybackBoundary.onSleep = null
+        handler.removeCallbacks(sleepCheck)
+        saveQueue()
         libraryScope.cancel()
         handler.removeCallbacks(save)
         savePosition()
