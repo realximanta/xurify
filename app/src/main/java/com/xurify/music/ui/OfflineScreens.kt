@@ -1,0 +1,148 @@
+package com.xurify.music.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.xurify.music.drive.DriveTrack
+import com.xurify.music.drive.LibrarySnapshot
+import com.xurify.music.playback.OfflineDownloads
+import com.xurify.music.playback.PlaybackBoundary
+import com.xurify.music.playback.STREAM_CACHE_BYTES
+import com.xurify.music.ui.theme.XurifyColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun DownloadControls(track: DriveTrack) {
+    val context = LocalContext.current
+    var status by remember(track) { mutableStateOf(OfflineDownloads.status(context, track)) }
+    LaunchedEffect(track) {
+        while (true) {
+            status = withContext(Dispatchers.IO) { OfflineDownloads.status(context, track) }
+            delay(750)
+        }
+    }
+    Column {
+        Text(status.state, color = XurifyColors.Muted)
+        if (status.state == "Downloading" && status.total > 0) {
+            LinearProgressIndicator(progress = { (status.bytes.toDouble() / status.total).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth())
+        }
+        Row {
+            when (status.state) {
+                "Queued", "Downloading" -> TextButton(onClick = { OfflineDownloads.cancel(context, track) }) { Text("Cancel") }
+                "Complete" -> TextButton(onClick = { OfflineDownloads.remove(context, track) }) { Text("Remove download") }
+                else -> TextButton(onClick = { OfflineDownloads.enqueue(context, track) }, enabled = (track.bytes ?: 0) > 0) {
+                    Text(if (status.state == "Available") "Download" else "Retry download")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DownloadsContent(library: LibrarySnapshot, play: PlayTracks?) {
+    val context = LocalContext.current
+    var downloaded by remember(library) { mutableStateOf(emptyList<DriveTrack>()) }
+    var jobs by remember(library) { mutableStateOf(emptyList<DriveTrack>()) }
+    LaunchedEffect(library) {
+        while (true) {
+            val pair = withContext(Dispatchers.IO) {
+                library.tracks.filter { OfflineDownloads.valid(context, it) != null } to
+                    library.tracks.filter { OfflineDownloads.status(context, it).state !in setOf("Available", "Complete") }
+            }
+            downloaded = pair.first
+            jobs = pair.second
+            delay(750)
+        }
+    }
+    if (library.accountKey == null) Text("Connect your music account to manage Drive downloads.")
+    if (downloaded.isEmpty()) Text("No completed downloads.", color = XurifyColors.Muted)
+    downloaded.forEach { track ->
+        TextButton(onClick = { play?.invoke(downloaded, track) }, enabled = play != null) { Text(track.title) }
+        DownloadControls(track)
+        HorizontalDivider()
+    }
+    if (jobs.isNotEmpty()) Text("Download queue", style = MaterialTheme.typography.titleMedium)
+    jobs.forEach { track ->
+        Text(track.title)
+        DownloadControls(track)
+        HorizontalDivider()
+    }
+    if (library.playlists.isNotEmpty()) Text("Download playlists", style = MaterialTheme.typography.titleMedium)
+    library.playlists.forEach { playlist ->
+        val tracks = library.playlistTracks(playlist.id)
+        TextButton(onClick = { tracks.forEach { OfflineDownloads.enqueue(context, it) } }, enabled = tracks.isNotEmpty()) {
+            Text("Download ${playlist.name} (${tracks.size})")
+        }
+    }
+    if (library.tracks.isNotEmpty()) Text("Available songs", style = MaterialTheme.typography.titleMedium)
+    library.tracks.filter { it !in downloaded && it !in jobs }.forEach { track ->
+        Text(track.title)
+        DownloadControls(track)
+    }
+}
+
+@Composable
+internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
+    val context = LocalContext.current
+    val settings = OfflineDownloads.settings(context)
+    var wifi by remember { mutableStateOf(settings.getBoolean("wifi", true)) }
+    var cacheMb by remember { mutableStateOf((settings.getLong("cacheBytes", STREAM_CACHE_BYTES) / (1024 * 1024)).toString()) }
+    var minutes by remember { mutableStateOf("30") }
+    var message by remember { mutableStateOf("") }
+    var usage by remember { mutableLongStateOf(0) }
+    var clear by remember { mutableStateOf(false) }
+    LaunchedEffect(account) {
+        while (true) {
+            usage = withContext(Dispatchers.IO) { OfflineDownloads.usage(context, account) }
+            delay(1500)
+        }
+    }
+    Text("Downloads and storage", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Wi-Fi / unmetered downloads only", Modifier.weight(1f))
+        Switch(wifi, onCheckedChange = { wifi = it; settings.edit().putBoolean("wifi", it).apply() })
+    }
+    Text("Applies to newly queued jobs.")
+    Text("Downloaded audio: ${usage / (1024 * 1024)} MiB")
+    OutlinedTextField(cacheMb, { cacheMb = it.filter(Char::isDigit).take(4) }, label = { Text("Streaming cache limit (MiB)") }, singleLine = true)
+    TextButton(onClick = {
+        val limit = cacheMb.toLongOrNull() ?: return@TextButton
+        settings.edit().putLong("cacheBytes", limit * 1024 * 1024).apply()
+        message = "Cache limit saved; applies on next player service restart."
+    }, enabled = cacheMb.toIntOrNull() in 16..2048) { Text("Save cache limit") }
+    TextButton(onClick = { clear = true }, enabled = PlaybackBoundary.onClearCache != null) { Text("Clear streaming cache") }
+    if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Clear streaming cache?") },
+        text = { Text("Explicit downloads are retained.") },
+        confirmButton = { TextButton(onClick = { PlaybackBoundary.onClearCache?.invoke(); clear = false; message = "Cache clear requested." }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
+    TextButton(onClick = { sync?.invoke() }, enabled = sync != null) { Text("Synchronize library now") }
+    Text("Sleep timer", style = MaterialTheme.typography.titleMedium)
+    OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(3) }, label = { Text("Minutes") }, singleLine = true)
+    TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(minutes.toInt(), false); message = "Sleep timer requested." },
+        enabled = minutes.toIntOrNull() in 1..720 && PlaybackBoundary.onSleep != null) { Text("Start timer") }
+    TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(0, true); message = "Pause at end of track requested." },
+        enabled = PlaybackBoundary.onSleep != null) { Text("End of track") }
+    TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(0, false); message = "Timer cancelled." },
+        enabled = PlaybackBoundary.onSleep != null) { Text("Cancel timer") }
+    if (message.isNotBlank()) Text(message, color = XurifyColors.Muted)
+}
+
+@Composable
+internal fun AboutDetails() {
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    Text("Version $version")
+    Text("Private, read-only Google Drive access. No backend, advertisements or analytics. Library, history and requested audio stay on this device.")
+    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify"))) }) { Text("GitHub repository") }
+    TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify/blob/main/docs/PRIVACY_POLICY.md"))) }) { Text("Privacy notice") }
+}
