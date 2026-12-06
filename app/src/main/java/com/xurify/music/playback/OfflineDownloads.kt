@@ -52,7 +52,9 @@ internal object OfflineDownloads {
             Triple(file, prefs(context).getString(key + ".sha256", null), file.lastModified())
         }
         val (file, expected, modified) = snapshot
-        val actual = try { sha256File(file) } catch (_: IOException) { null }
+        val actual = try { sha256File(file) }
+        catch (e: java.io.InterruptedIOException) { Thread.currentThread().interrupt(); throw e }
+        catch (_: IOException) { null }
         return synchronized(lock) {
             val p = prefs(context)
             if (valid(context, track) != file || file.lastModified() != modified ||
@@ -60,8 +62,8 @@ internal object OfflineDownloads {
             if (actual == null || (expected != null && expected != actual)) {
                 // Do not hand corrupt data to the decoder. Online callers can
                 // stream; offline callers receive the existing unavailable error.
-                check(p.edit().remove(key + ".job").remove(key + ".sha256")
-                    .putString(key + ".state", "Failed").putLong(key + ".bytes", 0).commit())
+                if (!p.edit().remove(key + ".job").remove(key + ".sha256")
+                    .putString(key + ".state", "Failed").putLong(key + ".bytes", 0).commit()) return@synchronized null
                 file.delete()
                 return@synchronized null
             }
@@ -106,7 +108,7 @@ internal object OfflineDownloads {
     fun remove(context: Context, track: DriveTrack) = synchronized(lock) {
         val key = id(track)
         transfers.remove(key)?.call?.cancel()
-        check(prefs(context).edit().remove(key + ".job").remove(key + ".state").remove(key + ".bytes").remove(key + ".owner").remove(key + ".sha256").commit())
+        if (!prefs(context).edit().remove(key + ".job").remove(key + ".state").remove(key + ".bytes").remove(key + ".owner").remove(key + ".sha256").commit()) return@synchronized
         WorkManager.getInstance(context).cancelUniqueWork(key)
         dir(context, track.accountKey).listFiles()?.filter { it.name.startsWith(key + ".") }?.forEach { it.delete() }
     }
