@@ -35,6 +35,7 @@ internal object PlaybackBoundary {
         private set
     var onBlock: (() -> Unit)? = null
     var onSleep: ((Int, Boolean) -> Unit)? = null
+    var onClearCache: (() -> Unit)? = null
     fun block() { blocked = true; generation++; onBlock?.invoke() }
     fun allow() { blocked = false }
 }
