@@ -51,10 +51,11 @@ class MainActivity : ComponentActivity() {
             val library = storedLibrary.takeIf { key != null && it.accountKey == key } ?: LibrarySnapshot()
             val player = rawPlayer?.takeIf { value ->
                 val uri = Uri.parse(value.track.key)
-                key != null && uri.scheme == "xurify" && uri.authority == "drive" &&
-                    uri.pathSegments.size == 2 && uri.pathSegments[0] == key
+                uri.scheme == "xurify" && uri.pathSegments.size == 2 &&
+                    (uri.authority == "local" || (key != null && uri.authority == "drive" && uri.pathSegments[0] == key))
             }?.let { value ->
                 val uri = Uri.parse(value.track.key)
+                if (uri.authority == "local") return@let value.copy(libraryActionsEnabled = false)
                 val track = library.tracks.firstOrNull {
                     it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
                 }
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity() {
             XurifyTheme {
                 XurifyApp(drive = state, driveActions = drive, player = player, library = library,
                     onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
+                    onPlayLocal = if (playerReady) playback::play else null,
                     onPlayTracks = if (playerReady && key != null && state.work == null) {
                         { queue: List<DriveTrack>, track: DriveTrack ->
                             val current = drive.state.value
