@@ -1,6 +1,6 @@
 # Xurify — project memory
 
-Updated: 2026-12-05. This file is the canonical project context for humans and AI agents. It supersedes all earlier proposals involving a shared streaming catalogue, hosting or a backend. Record new owner-approved decisions here; mark implementation status truthfully.
+Updated: 2026-12-06. This file is the canonical project context for humans and AI agents. It supersedes all earlier proposals involving a shared streaming catalogue, hosting or a backend. Record new owner-approved decisions here; mark implementation status truthfully.
 
 ## Origin and identity
 - Original concept and inspiration: the repository owner's brother, who wanted a player for his own Assamese and Hindi music. His name has not been provided for publication. Credit him in About and README.
@@ -25,10 +25,10 @@ Updated: 2026-12-05. This file is the canonical project context for humans and A
 - No fixed API request quota assumptions; inspect Console and current official quota docs. Cache first; low volume is expected, not guaranteed free forever.
 
 ## Status / next actions
-Confirmed: name, official Gmail created, waveform concept, approved UI, personal-only scope, repository exists. Owner's progress checklist indicated signing keystore generated; location/fingerprint not independently verified. Do not regenerate if already created.
-M0 established the documentation and branding resources. M1 adds the Android scaffold and debug-only CI; no real login, release-signed build or Google Cloud configuration is confirmed.
-Next: review M1 checks and screenshots, then start M2 with owner-confirmed test accounts, Android OAuth clients and an account-bound, read-only Drive folder scan. M3 covers actual streaming with Media3. Verify the owner's existing signing certificate privately before a signed build; test on both phones and wait for owner approval before a release.
-Open items: actual test account emails, keystore details, Cloud project ID, device SDK levels, and dependencies for later milestones. Keep test account, signing and Cloud details private.
+Confirmed: name, official Gmail created, waveform concept, approved UI, personal-only scope, repository exists. Owner reports a fresh locally generated release keystore, a production Android OAuth client for `com.xurify.music`, all four GitHub Actions signing secrets configured, and previously exposed credentials retired. Do not regenerate, request, or publish credentials. Production key/fingerprint, cloud settings, and device OAuth have not been independently verified.
+M0 established docs and branding; M1 established the Android foundation and was merged in PR #1. M2 is implemented for review; live acceptance remains open.
+Next: validate connection, cancellation/revocation, nested folders, Unicode titles, sync and account isolation on both intended devices using the matching signing certificate. M3 covers actual streaming with Media3. Do not approve or tag a production release until both devices pass real OAuth and playback, and the owner approves release.
+Open items: exact test/production audience, actual device SDK levels, visual comparison and live two-device checks. Keep account, signing and Cloud details private.
 
 ## M1 handoff — 2026-12-05
 - Review branch: `feat/m1-android-foundation`; no change to repository visibility, no tag, and no release workflow or publication.
@@ -39,3 +39,11 @@ Open items: actual test account emails, keystore details, Cloud project ID, devi
 - Local checks used Temurin 17.0.21.1 and Android SDK Platform 36 / Build Tools 35.0.0. `:app:testDebugUnitTest`: three tests passed. `:app:assembleDebug` and `:app:assembleDebugAndroidTest`: both APKs built.
 - `:app:lintDebug` passed with 0 errors and 5 warnings: a newer Kotlin plugin is available, and four advisories concern the preserved v26 icon resources and master-mark vector. Android 13+ themed icons remain in the original v33 resources. All four M1 Gradle tasks passed together on the final run.
 - Instrumentation was compiled but not executed: no physical device was attached, hardware acceleration was unavailable, and the API 35 software emulator did not reach a usable boot state. Run `./gradlew :app:connectedDebugAndroidTest` on a supported emulator or device. Visual comparison and owner sign-off remain open.
+
+## M2 handoff — 2026-12-06
+- Work branch: `feat/m2-drive-library`. No repository visibility change, production signing, release approval variable change, version tag, or release publication.
+- Existing Android CI failed before Gradle because `sdkmanager` was not on PATH (exit 127). Debug CI and the tag workflow now share a checksum-pinned Android command-line tools bootstrap, license handling, and explicit SDK/PATH exports for Platform 36 and Build Tools 35.0.0.
+- Explicit native Google account selection and GIS AuthorizationClient use only `drive.readonly`. Drive `about.get` validates the selected email and the stable permission ID before account binding. OAuth tokens are memory-only, invalid tokens are cleared and retried once per Drive request, and requests stop for explicit reconnection when consent is needed.
+- The My Drive browser lists paginated folder children. Manual sync recursively visits the selected folder, skips shortcuts/non-audio/trashed/unavailable entries, rejects incomplete or repeating pages, and only replaces the account's Room snapshot after the scan completes. Indexed Assamese and Hindi titles stay intact, and All songs/Search read only the selected partition. Disconnect clears the active account's cache and attempts to revoke the Google grant; if revoke fails, the app explains how to remove access manually. My Drive only; Shared Drives and playback are not implemented.
+- The future release pipeline checks the reviewed-main commit, exact approved tag, and increasing version code; its signing step uses only the four configured secrets and deletes the temporary keystore. It publishes only a verified release APK and SHA-256 after the owner sets `XURIFY_RELEASE_APPROVED_TAG` and pushes the approved tag.
+- Initial local checks: SDK bootstrap and sdkmanager 19.0 succeeded after configuring the workspace's trusted proxy CA. Workflow actionlint and release-version shell tests passed. The latest test report contains 10 JVM tests with zero failures, and both debug and instrumentation APKs were built. Final lint and a disposable-key signing rehearsal are being re-run; actual OAuth, on-device Room/Compose tests, and production signing remain unverified.

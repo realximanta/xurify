@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +53,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.xurify.music.R
+import com.xurify.music.drive.DriveTrack
+import com.xurify.music.drive.DriveUiState
+import com.xurify.music.drive.DriveViewModel
 import com.xurify.music.ui.home.Collection
 import com.xurify.music.ui.home.CollectionTile
 import com.xurify.music.ui.home.HomeScreen
@@ -62,6 +66,7 @@ import com.xurify.music.ui.player.PlayerScreen
 import com.xurify.music.ui.player.PlayerState
 import com.xurify.music.ui.player.TrackSummary
 import com.xurify.music.ui.theme.XurifyColors
+import java.text.Normalizer
 
 private const val DRIVE = "drive"
 private const val ABOUT = "about"
@@ -85,6 +90,9 @@ internal fun XurifyApp(
     onTrack: (TrackSummary) -> Unit = {},
     onTrackOptions: (TrackSummary) -> Unit = {},
     onPlayerAction: (PlayerAction) -> Unit = {},
+    drive: DriveUiState = DriveUiState(),
+    driveActions: DriveViewModel? = null,
+    onChooseAccount: () -> Unit = {},
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -102,7 +110,7 @@ internal fun XurifyApp(
             ) {
                 composable(MainDestination.Home.route) {
                     HomeScreen(
-                        state = home,
+                        state = if (driveActions == null) home else home.copy(driveStatus = drive.statusLabel()),
                         onSettings = { nav.selectTab(MainDestination.Settings) },
                         onDrive = { nav.open(DRIVE) },
                         onCollection = { nav.open(it.route) },
@@ -111,7 +119,7 @@ internal fun XurifyApp(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                composable(MainDestination.Search.route) { SearchScreen() }
+                composable(MainDestination.Search.route) { SearchScreen(drive.tracks) }
                 composable(MainDestination.Library.route) {
                     TextScreen(R.string.library) {
                         Collection.entries.forEach { collection ->
@@ -126,10 +134,7 @@ internal fun XurifyApp(
                     }
                 }
                 composable(DRIVE) {
-                    TextScreen(R.string.my_google_drive, onBack = { nav.popBackStack() }) {
-                        MutedText(R.string.connect_explanation)
-                        Text(stringResource(R.string.connection_unavailable), style = MaterialTheme.typography.bodyMedium)
-                    }
+                    DriveScreen(drive, driveActions, onChooseAccount, onBack = { nav.popBackStack() })
                 }
                 composable(ABOUT) {
                     TextScreen(R.string.about, onBack = { nav.popBackStack() }) {
@@ -139,8 +144,12 @@ internal fun XurifyApp(
                 }
                 Collection.entries.forEach { collection ->
                     composable(collection.route) {
-                        TextScreen(collection.title, onBack = { nav.popBackStack() }) {
-                            MutedText(collection.empty)
+                        if (collection == Collection.AllSongs) {
+                            TrackListScreen(collection.title, drive.tracks, collection.empty, onBack = { nav.popBackStack() })
+                        } else {
+                            TextScreen(collection.title, onBack = { nav.popBackStack() }) {
+                                MutedText(collection.empty)
+                            }
                         }
                     }
                 }
@@ -210,9 +219,14 @@ internal fun BottomTabs(
 }
 
 @Composable
-private fun SearchScreen() {
+private fun SearchScreen(tracks: List<DriveTrack>) {
     var query by rememberSaveable { mutableStateOf("") }
-    TextScreen(R.string.search) {
+    val matches = remember(tracks, query) {
+        val needle = Normalizer.normalize(query.trim(), Normalizer.Form.NFC)
+        if (needle.isEmpty()) tracks
+        else tracks.filter { Normalizer.normalize(it.title, Normalizer.Form.NFC).contains(needle, ignoreCase = true) }
+    }
+    TrackListScreen(R.string.search, matches, if (tracks.isEmpty()) R.string.no_songs else R.string.drive_no_match) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -222,7 +236,6 @@ private fun SearchScreen() {
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         )
-        MutedText(R.string.no_songs)
     }
 }
 

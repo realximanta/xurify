@@ -1,0 +1,138 @@
+name: Signed Android release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate tag and release history
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          APPROVED_RELEASE_TAG: ${{ vars.XURIFY_RELEASE_APPROVED_TAG }}
+        shell: bash
+        run: |
+          source scripts/release-version.sh
+          code="$(version_code "$RELEASE_TAG")"
+          if [[ "$RELEASE_TAG" != "$APPROVED_RELEASE_TAG" ]]; then
+            printf '%s\n' 'Set XURIFY_RELEASE_APPROVED_TAG to the exact approved tag only after device acceptance.' >&2
+            exit 1
+          fi
+          tip="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          test "$tip" = "$(git rev-parse HEAD)"
+          test "$tip" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          git merge-base --is-ancestor "$tip" refs/remotes/origin/main
+          prior="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          verify_release_version "$RELEASE_TAG" "$prior"
+          printf 'tag=%s\n' "$RELEASE_TAG" >>"$GITHUB_OUTPUT"
+          printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "${RELEASE_TAG#v}" "$code" >>"$GITHUB_ENV"
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: true
+      - name: Install Android SDK platform
+        run: bash scripts/install-android-sdk.sh
+      - name: Verify code before loading signing secrets
+        run: |
+          bash scripts/test-release-version.sh
+          ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+      - name: Sign and verify APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
+        run: |
+          : "${KEYSTORE_BASE64:?Missing release signing secret}" "${KEYSTORE_PASSWORD:?Missing release signing secret}"
+          : "${KEY_ALIAS:?Missing release signing secret}" "${KEY_PASSWORD:?Missing release signing secret}"
+          umask 077
+          key_dir="$RUNNER_TEMP/xurify-release-private"
+          mkdir "$key_dir"
+          export KEYSTORE_PATH="$key_dir/keystore"
+          trap 'rm -f -- "$KEYSTORE_PATH"; rmdir -- "$key_dir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode >"$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          signer="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+          actual="$(awk '/^Signer #1 certificate SHA-256 digest:/{print $NF}' <<<"$signer")"
+          expected="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+          test -n "$actual"
+          test "$actual" = "$expected"
+          test "$(apkanalyzer manifest application-id "$apk")" = com.xurify.music
+          test "$(apkanalyzer manifest version-code "$apk")" = "$VERSION_CODE"
+          test "$(apkanalyzer manifest version-name "$apk")" = "$VERSION_NAME"
+          test "$(apkanalyzer manifest debuggable "$apk")" = false
+          out="$RUNNER_TEMP/xurify-release-output"
+          mkdir "$out"
+          name="Xurify-v$VERSION_NAME.apk"
+          cp "$apk" "$out/$name"
+          ( cd "$out"; sha256sum "$name" >"$name.sha256" )
+      - name: Clean release signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/xurify-release-private/keystore"
+          if [[ -d "$RUNNER_TEMP/xurify-release-private" ]]; then rmdir -- "$RUNNER_TEMP/xurify-release-private"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-xurify-release
+          path: |
+            ${{ runner.temp }}/xurify-release-output/Xurify-*.apk
+            ${{ runner.temp }}/xurify-release-output/Xurify-*.apk.sha256
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-xurify-release
+          path: verified-apk
+      - name: Publish verified APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          APPROVED_RELEASE_TAG: ${{ vars.XURIFY_RELEASE_APPROVED_TAG }}
+        shell: bash
+        run: |
+          source scripts/release-version.sh
+          test "$RELEASE_TAG" = "$APPROVED_RELEASE_TAG"
+          prior="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          verify_release_version "$RELEASE_TAG" "$prior"
+          name="Xurify-$RELEASE_TAG.apk"
+          ( cd verified-apk; sha256sum --check "$name.sha256" )
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Xurify $RELEASE_TAG" "verified-apk/$name" "verified-apk/$name.sha256"

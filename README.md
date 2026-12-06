@@ -6,7 +6,7 @@ Xurify began with a simple idea from my brother — a personal space to enjoy hi
 
 ![Xurify waveform](branding/logo.svg)
 
-> Development status: M1 Android foundation. The running app starts with a disconnected, empty library. Debug-only previews show the reference screens; Google Drive authorization, library scanning and audio playback are later milestones.
+> Development status: M2 integrates Google Drive account selection, authorization, folder browsing and manual metadata sync. The app can list and search indexed tracks locally; playback is an M3 feature. Live Google authorization and library sync still require acceptance on both intended devices.
 
 Xurify is a native Android player for two intended users. It reads the selected user's own private Google Drive music folder and optionally plays local audio. No shared Xurify catalogue, backend, subscription, analytics or advertising.
 
@@ -28,7 +28,7 @@ The repo is currently public; the intended installation and OAuth audience are p
 
 ## Build the debug app
 
-Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0. Set `ANDROID_HOME` or let Android Studio generate the ignored `local.properties`. The app targets API 36 and supports API 26 and up. No Google console access, OAuth credentials or release keys are needed for M1.
+Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0. Set `ANDROID_HOME` or let Android Studio generate the ignored `local.properties`. The app targets API 36 and supports API 26 and up. Compilation and local unit tests need no Google account, OAuth credentials, or release key. Live Drive authorization requires the Android OAuth client to match the exact certificate used to sign the installed APK.
 
 ```sh
 ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest

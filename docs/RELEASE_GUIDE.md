@@ -20,10 +20,12 @@ Linux: base64 -w0 xurify-release.jks ; macOS: base64 < xurify-release.jks | tr -
 Paste privately; clear clipboard. No Google credentials or PAT required. Optional app name/application ID are source constants, not secrets. Build env: VERSION_NAME, VERSION_CODE, KEYSTORE_PATH (temporary runner path) and above passwords; fail release when missing rather than silently debug signing.
 Ignore local.properties, keystore.properties, *.jks, *.keystore, *.p12, .env*, .gradle/, **/build/, .idea/, private fixtures. Keep example file with empty placeholders only.
 
-## 3. CI contract (implement after scaffold)
+## 3. CI and owner approval
 .github/workflows/android-ci.yml: push main, PR; contents:read; checkout, setup compatible Java/SDK/Gradle, wrapper validation, ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug. No release secrets on PR; upload debug artifact if useful. Pin trusted action versions/SHAs; cache Gradle; don't cache secrets.
 .github/workflows/release.yml: push tags v*; validate exact stable semver vMAJOR.MINOR.PATCH (no leading zeros, minor/patch 0..99, major 1..209999 and total versionCode <= 2100000000); versionName stripped v, versionCode major*10000+minor*100+patch. Ensure monotonic code relative to prior release; reject tag not from reviewed main; use checkout exact tag commit. Read permissions except publish job contents:write; serialize by tag; prevent duplicate overwrite. Run tests/lint, decode key into RUNNER_TEMP with restrictive permissions, sign assembleRelease via Gradle env, apksigner verify --print-certs APK, confirm release package/version/cert, compute sha256sum, clean temporary key in always step. Publish GitHub release using built-in GITHUB_TOKEN (gh release create with explicit tag, notes and assets). No external token or backend.
-Artifacts Xurify-v1.0.0.apk and Xurify-v1.0.0.apk.sha256; universal APK initially. Do not tag until tests and device acceptance pass. Commands from repo root:
+The workflow also requires the non-secret repository Actions variable `XURIFY_RELEASE_APPROVED_TAG` to equal the exact tag. Leave it unset until the owner confirms release acceptance on both devices, including real OAuth, sync, and playback. Set it only for the approved tag and clear it after the release. There is no approval variable or signing key in source.
+
+Artifacts Xurify-v1.0.0.apk and Xurify-v1.0.0.apk.sha256; universal APK initially. Only the verified APK and checksum are uploaded. Do not tag until tests and device acceptance pass. Commands from repo root:
     git tag -a v1.0.0 -m "Xurify v1.0.0"
     git push origin v1.0.0
 Check Actions run, release assets and verify checksum before installation. Same package and signing cert across releases. Never force-move a published tag; fix with new patch version.

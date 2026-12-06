@@ -48,6 +48,7 @@ import com.xurify.music.ui.theme.XurifyColors
 internal data class HomeState(
     val driveConnected: Boolean = false,
     val recentlyPlayed: List<TrackSummary> = emptyList(),
+    @get:StringRes val driveStatus: Int? = null,
 )
 
 internal enum class Collection(
@@ -94,7 +95,10 @@ internal fun HomeScreen(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp).semantics { heading() },
             )
-            DriveCard(state.driveConnected, onDrive)
+            DriveCard(
+                state.driveStatus ?: if (state.driveConnected) R.string.connected else R.string.not_connected,
+                onDrive,
+            )
             Spacer(Modifier.height(12.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Collection.entries.chunked(2).forEach { pair ->
@@ -128,7 +132,7 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun DriveCard(connected: Boolean, onClick: () -> Unit) {
+private fun DriveCard(@StringRes status: Int, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = XurifyColors.Tile) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -139,7 +143,7 @@ private fun DriveCard(connected: Boolean, onClick: () -> Unit) {
             Column {
                 Text(stringResource(R.string.my_google_drive), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    stringResource(if (connected) R.string.connected else R.string.not_connected),
+                    stringResource(status),
                     style = MaterialTheme.typography.bodySmall,
                     color = XurifyColors.Muted,
                 )
