@@ -1,6 +1,14 @@
 package com.xurify.music.ui.player
 
 import android.text.format.DateUtils
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,9 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xurify.music.R
-import com.xurify.music.ui.components.ArtworkThumbnail
 import com.xurify.music.ui.components.FallbackArtwork
-import com.xurify.music.ui.components.Waveform
 import com.xurify.music.ui.theme.XurifyColors
 
 @Composable
@@ -72,6 +78,7 @@ internal fun PlayerScreen(
     onBack: () -> Unit,
     onAction: (PlayerAction) -> Unit,
     modifier: Modifier = Modifier,
+    onReconnect: (() -> Unit)? = null,
 ) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 464.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -87,7 +94,7 @@ internal fun PlayerScreen(
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 48.dp).semantics { heading() },
                 )
                 if (state != null) {
-                    IconButton({ onAction(PlayerAction.Options) }, Modifier.align(Alignment.CenterEnd)) {
+                    IconButton({ onAction(PlayerAction.Options) }, Modifier.align(Alignment.CenterEnd), enabled = state.libraryActionsEnabled) {
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.track_options, state.track.title))
                     }
                 }
@@ -101,7 +108,7 @@ internal fun PlayerScreen(
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                     Spacer(Modifier.height(8.dp))
-                    FallbackArtwork(Modifier.fillMaxWidth().aspectRatio(1f))
+                    PlayerArtwork(state.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
                     TrackHeading(state, onAction)
                     SeekBar(state.track.key, state.position) { onAction(PlayerAction.Seek(it)) }
                     Spacer(Modifier.height(16.dp))
@@ -116,6 +123,9 @@ internal fun PlayerScreen(
                         )
                         TextButton(onClick = { onAction(PlayerAction.Retry) }) {
                             Text(stringResource(R.string.retry))
+                        }
+                        if (onReconnect != null) TextButton(onClick = onReconnect) {
+                            Text(stringResource(R.string.drive_reauthorize))
                         }
                     }
                 }
@@ -134,7 +144,7 @@ private fun TrackHeading(state: PlayerState, onAction: (PlayerAction) -> Unit) {
             Text(state.track.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
             Text(state.track.artist, style = MaterialTheme.typography.bodyLarge, color = XurifyColors.Muted)
         }
-        IconToggleButton(state.favourite, { onAction(PlayerAction.ToggleFavourite) }) {
+        IconToggleButton(state.favourite, { onAction(PlayerAction.ToggleFavourite) }, enabled = state.libraryActionsEnabled) {
             Icon(
                 if (state.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 stringResource(R.string.favourite),
@@ -238,7 +248,7 @@ private fun PlayPause(phase: PlaybackPhase, onClick: () -> Unit, prominent: Bool
     Box(
         Modifier.size(if (prominent) 62.dp else 48.dp)
             .then(shape)
-            .clickable(enabled = !buffering && phase != PlaybackPhase.Failed, role = Role.Button, onClick = onClick)
+            .clickable(enabled = phase != PlaybackPhase.Failed, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (buffering) bufferLabel else label },
         contentAlignment = Alignment.Center,
     ) {
@@ -314,7 +324,7 @@ internal fun MiniPlayer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ArtworkThumbnail(Modifier.size(36.dp)) { Waveform(Modifier.size(28.dp)) }
+            PlayerArtwork(state.artwork, Modifier.size(36.dp))
             Column {
                 Text(state.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -328,4 +338,24 @@ internal fun MiniPlayer(
         }
         PlayPause(state.phase, onTogglePlayback, prominent = false)
     }
+}
+
+@Composable
+private fun PlayerArtwork(bytes: ByteArray?, modifier: Modifier) {
+    val bitmap by produceState<ImageBitmap?>(null, bytes) {
+        value = withContext(Dispatchers.Default) {
+            if (bytes == null || bytes.size > 4 * 1024 * 1024) null else runCatching {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                var sample = 1
+                while (maxOf(options.outWidth, options.outHeight) / sample > 1024) sample *= 2
+                options.inJustDecodeBounds = false
+                options.inSampleSize = sample
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image == null) FallbackArtwork(modifier)
+    else Image(image, null, modifier.clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
 }

@@ -14,10 +14,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xurify.music.drive.DriveViewModel
+import com.xurify.music.drive.DriveStatus
+import com.xurify.music.playback.PlaybackController
 import com.xurify.music.ui.XurifyApp
 import com.xurify.music.ui.theme.XurifyTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var playback: PlaybackController
     private val drive by viewModels<DriveViewModel> { DriveViewModel.factory(applicationContext) }
     private val pickAccount = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         drive.pickerResult(it.data.takeIf { _ -> it.resultCode == Activity.RESULT_OK })
@@ -28,12 +31,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playback = PlaybackController(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
         )
         setContent {
             val state by drive.state.collectAsStateWithLifecycle()
+            val player by playback.state.collectAsStateWithLifecycle()
+            val playerReady by playback.ready.collectAsStateWithLifecycle()
             val consent by drive.consentRequest.collectAsStateWithLifecycle()
             LaunchedEffect(consent) {
                 val request = consent ?: return@LaunchedEffect
@@ -48,7 +54,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             XurifyTheme {
-                XurifyApp(drive = state, driveActions = drive, onChooseAccount = {
+                XurifyApp(drive = state, driveActions = drive, player = player,
+                    onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
+                    onDriveTrack = if (playerReady && state.work == null && state.status != DriveStatus.Reauthorize) {
+                        { track -> playback.play(state.tracks, track) }
+                    } else null,
+                    onChooseAccount = {
                     drive.chooseAccount()?.let {
                         try {
                             pickAccount.launch(it)
@@ -59,5 +70,10 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+    }
+
+    override fun onDestroy() {
+        playback.close()
+        super.onDestroy()
     }
 }

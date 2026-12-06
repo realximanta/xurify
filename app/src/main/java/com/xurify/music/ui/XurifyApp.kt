@@ -25,6 +25,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,7 +97,10 @@ internal fun XurifyApp(
     drive: DriveUiState = DriveUiState(),
     driveActions: DriveViewModel? = null,
     onChooseAccount: () -> Unit = {},
+    onDriveTrack: ((DriveTrack) -> Unit)? = null,
+    onQueueTrack: (Int) -> Unit = {},
 ) {
+    var showQueue by rememberSaveable { mutableStateOf(false) }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
@@ -101,6 +108,18 @@ internal fun XurifyApp(
         ?: MainDestination.entries.firstOrNull { it.route == nav.previousBackStackEntry?.destination?.route }
         ?: MainDestination.Home
 
+    if (showQueue && player != null) {
+        AlertDialog(onDismissRequest = { showQueue = false },
+            title = { Text(stringResource(R.string.queue)) },
+            text = { LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                itemsIndexed(player.queue) { index, track ->
+                    TextButton(onClick = { onQueueTrack(index); showQueue = false }) {
+                        Text(track.title, color = if (index == player.queueIndex) XurifyColors.Lime else XurifyColors.Text)
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { showQueue = false }) { Text(stringResource(R.string.back)) } })
+    }
     Surface(Modifier.fillMaxSize(), color = XurifyColors.Surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
             NavHost(
@@ -119,7 +138,7 @@ internal fun XurifyApp(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                composable(MainDestination.Search.route) { SearchScreen(drive.tracks) }
+                composable(MainDestination.Search.route) { SearchScreen(drive.tracks, onDriveTrack) }
                 composable(MainDestination.Library.route) {
                     TextScreen(R.string.library) {
                         Collection.entries.forEach { collection ->
@@ -145,7 +164,7 @@ internal fun XurifyApp(
                 Collection.entries.forEach { collection ->
                     composable(collection.route) {
                         if (collection == Collection.AllSongs) {
-                            TrackListScreen(collection.title, drive.tracks, collection.empty, onBack = { nav.popBackStack() })
+                            TrackListScreen(collection.title, drive.tracks, collection.empty, onBack = { nav.popBackStack() }, onTrack = onDriveTrack)
                         } else {
                             TextScreen(collection.title, onBack = { nav.popBackStack() }) {
                                 MutedText(collection.empty)
@@ -154,7 +173,10 @@ internal fun XurifyApp(
                     }
                 }
                 composable(PLAYER) {
-                    PlayerScreen(player, { nav.popBackStack() }, onPlayerAction, Modifier.fillMaxSize())
+                    PlayerScreen(player, { nav.popBackStack() }, { action ->
+                        if (action == PlayerAction.Queue && player?.queue?.isNotEmpty() == true) showQueue = true
+                        else onPlayerAction(action)
+                    }, Modifier.fillMaxSize(), onReconnect = driveActions?.let { { it.reauthorize() } })
                 }
             }
 
@@ -219,14 +241,14 @@ internal fun BottomTabs(
 }
 
 @Composable
-private fun SearchScreen(tracks: List<DriveTrack>) {
+private fun SearchScreen(tracks: List<DriveTrack>, onTrack: ((DriveTrack) -> Unit)?) {
     var query by rememberSaveable { mutableStateOf("") }
     val matches = remember(tracks, query) {
         val needle = Normalizer.normalize(query.trim(), Normalizer.Form.NFC)
         if (needle.isEmpty()) tracks
         else tracks.filter { Normalizer.normalize(it.title, Normalizer.Form.NFC).contains(needle, ignoreCase = true) }
     }
-    TrackListScreen(R.string.search, matches, if (tracks.isEmpty()) R.string.no_songs else R.string.drive_no_match) {
+    TrackListScreen(R.string.search, matches, if (tracks.isEmpty()) R.string.no_songs else R.string.drive_no_match, onTrack = onTrack) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },

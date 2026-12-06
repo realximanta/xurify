@@ -19,3 +19,6 @@ For M2, also run `./gradlew :app:assembleDebugAndroidTest` and `bash scripts/tes
  
 ## Release gate
 P0/P1 requirements in PRODUCT_REQUIREMENTS completed or explicit owner-approved deferral; no P0 crash/security issue; two device runs with evidence; privacy review, actual Google authorization, CI pass and signed APK verified. Owner approves release tag.
+
+## M3 review checklist
+Added JVM contract tests for cache-key isolation, revision invalidation, trusted encoded media URL, repeat cycling and configured cache capacity. CI must execute lint, unit tests, debug APK and instrumentation compilation; actual M3 results are pending. A synthetic 206 Range instrumentation test checks the Media3/OkHttp request and received bytes. Execute it and add/run integrated 401 retry tests, no auth on redirects, disconnect while buffering, cache eviction and network interruption tests before accepting M3. Test embedded artwork, seek, queue, background/notification controls, headphone unplug, resume by track selection and real OAuth on both devices with the production certificate. No release until verified.
