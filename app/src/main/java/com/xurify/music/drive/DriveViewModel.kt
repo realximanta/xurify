@@ -1,6 +1,10 @@
 package com.xurify.music.drive
 
 import com.xurify.music.playback.PlaybackBoundary
+import com.xurify.music.playback.OfflineDownloads
+import com.xurify.music.playback.playbackKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -43,6 +47,7 @@ internal class DriveViewModel(
     private val api: DriveApi,
     private val dao: DriveDao,
     private val libraryDao: LibraryDao,
+    private val context: Context,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DriveUiState())
     val state = mutableState.asStateFlow()
@@ -81,6 +86,7 @@ internal class DriveViewModel(
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
         PlaybackBoundary.block()
+        state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false) }
         session = null
         mutableState.update {
             it.copy(work = DriveWork.Picking, error = null, cancelled = false, tracks = emptyList(), path = emptyList(),
@@ -258,6 +264,20 @@ internal class DriveViewModel(
         run(DriveWork.Disconnecting) {
             PlaybackBoundary.block()
             session = null
+            withContext(Dispatchers.IO) {
+                OfflineDownloads.stopAccount(context, account.accountKey, true)
+                context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
+                    .remove(playbackKey(account.accountKey, "queue", null)).commit()
+                val resume = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE).edit()
+                dao.tracks(account.accountKey).forEach { track ->
+                    val id = android.net.Uri.Builder().scheme("xurify").authority("drive")
+                        .appendPath(track.accountKey).appendPath(track.fileId)
+                        .appendQueryParameter("revision", track.revision.orEmpty()).build().toString()
+                    resume.remove(playbackKey(id, "", null))
+                }
+                resume.commit()
+            }
+            PlaybackBoundary.onClearCache?.invoke()
             dao.removeAccount(account.accountKey)
             mutableState.value = DriveUiState(work = DriveWork.Disconnecting)
             try {
@@ -331,7 +351,7 @@ internal class DriveViewModel(
         fun factory(context: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val db = DriveLibraryDb.open(context)
-                DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), db.drive(), db.library())
+                DriveViewModel(GoogleDriveAuthorization(context), DriveApi(), db.drive(), db.library(), context.applicationContext)
             }
         }
     }
