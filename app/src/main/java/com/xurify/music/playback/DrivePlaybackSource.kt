@@ -32,6 +32,7 @@ internal object PlaybackBoundary {
     @Volatile var generation = 0L
         private set
     var onBlock: (() -> Unit)? = null
+    var onSleep: ((Int, Boolean) -> Unit)? = null
     fun block() { blocked = true; generation++; onBlock?.invoke() }
     fun allow() { blocked = false }
 }
