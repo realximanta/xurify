@@ -2,6 +2,10 @@ package com.xurify.music.ui
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.xurify.music.playback.LocalMusic
+import kotlinx.coroutines.CancellationException
 import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -119,7 +123,7 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
         val limit = cacheMb.toLongOrNull() ?: return@TextButton
         settings.edit().putLong("cacheBytes", limit * 1024 * 1024).apply()
         message = "Cache limit saved; applies on next player service restart."
-    }, enabled = cacheMb.toIntOrNull() in 16..2048) { Text("Save cache limit") }
+    }, enabled = cacheMb.toIntOrNull()?.let { it in 16..2048 } == true) { Text("Save cache limit") }
     TextButton(onClick = { clear = true }, enabled = PlaybackBoundary.onClearCache != null) { Text("Clear streaming cache") }
     if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Clear streaming cache?") },
         text = { Text("Explicit downloads are retained.") },
@@ -129,7 +133,7 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     Text("Sleep timer", style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(3) }, label = { Text("Minutes") }, singleLine = true)
     TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(minutes.toInt(), false); message = "Sleep timer requested." },
-        enabled = minutes.toIntOrNull() in 1..720 && PlaybackBoundary.onSleep != null) { Text("Start timer") }
+        enabled = minutes.toIntOrNull()?.let { it in 1..720 } == true && PlaybackBoundary.onSleep != null) { Text("Start timer") }
     TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(0, true); message = "Pause at end of track requested." },
         enabled = PlaybackBoundary.onSleep != null) { Text("End of track") }
     TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(0, false); message = "Timer cancelled." },
@@ -145,4 +149,48 @@ internal fun AboutDetails() {
     Text("Private, read-only Google Drive access. No backend, advertisements or analytics. Library, history and requested audio stay on this device.")
     TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify"))) }) { Text("GitHub repository") }
     TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify/blob/main/docs/PRIVACY_POLICY.md"))) }) { Text("Privacy notice") }
+}
+
+@Composable
+internal fun LocalMusicContent(play: PlayTracks?) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tracks by remember { mutableStateOf(emptyList<DriveTrack>()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    suspend fun refresh() { tracks = withContext(Dispatchers.IO) { LocalMusic.tracks(context) } }
+    LaunchedEffect(Unit) { refresh() }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            busy = true
+            var success = 0
+            var failed = 0
+            try {
+                for (uri in uris) {
+                    try {
+                        withContext(Dispatchers.IO) { LocalMusic.import(context, uri) }
+                        success++
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed++ }
+                }
+                refresh()
+                message = "$success imported, $failed failed."
+            } finally { busy = false }
+        }
+    }
+    Text("Import audio from your device. Xurify keeps a private copy; the original is unchanged.")
+    Button(onClick = { picker.launch(arrayOf("audio/*")) }, enabled = !busy) { Text("Import local audio") }
+    if (busy) CircularProgressIndicator()
+    if (message.isNotBlank()) Text(message)
+    if (tracks.isEmpty()) Text("No imported tracks.", color = XurifyColors.Muted)
+    tracks.forEach { track ->
+        TextButton(onClick = { play?.invoke(tracks, track) }, enabled = play != null) { Text(track.title) }
+        TextButton(onClick = {
+            scope.launch {
+                withContext(Dispatchers.IO) { LocalMusic.remove(context, track.fileId) }
+                refresh()
+            }
+        }, enabled = !busy) { Text("Remove local copy") }
+        HorizontalDivider()
+    }
 }
