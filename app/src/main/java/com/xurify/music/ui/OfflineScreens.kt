@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.xurify.music.drive.DriveTrack
+import com.xurify.music.drive.AutoSync
+import com.xurify.music.drive.DriveLibraryDb
 import com.xurify.music.drive.LibrarySnapshot
 import com.xurify.music.playback.OfflineDownloads
 import com.xurify.music.playback.PlaybackBoundary
@@ -99,6 +101,9 @@ internal fun DownloadsContent(library: LibrarySnapshot, play: PlayTracks?) {
 internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     val context = LocalContext.current
     val settings = OfflineDownloads.settings(context)
+    val scope = rememberCoroutineScope()
+    var autoSync by remember { mutableStateOf(settings.getBoolean("autoSync", false)) }
+    fun refreshSync() { scope.launch { DriveLibraryDb.open(context).drive().active()?.let { AutoSync.schedule(context, it) } } }
     var wifi by remember { mutableStateOf(settings.getBoolean("wifi", true)) }
     var cacheMb by remember { mutableStateOf((settings.getLong("cacheBytes", STREAM_CACHE_BYTES) / (1024 * 1024)).toString()) }
     var minutes by remember { mutableStateOf("30") }
@@ -114,7 +119,7 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
     Text("Downloads and storage", style = MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("Wi-Fi / unmetered downloads only", Modifier.weight(1f))
-        Switch(wifi, onCheckedChange = { wifi = it; settings.edit().putBoolean("wifi", it).apply() })
+        Switch(wifi, onCheckedChange = { wifi = it; settings.edit().putBoolean("wifi", it).apply(); refreshSync() })
     }
     Text("Applies to newly queued jobs.")
     Text("Downloaded audio: ${usage / (1024 * 1024)} MiB")
@@ -130,6 +135,10 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
         confirmButton = { TextButton(onClick = { PlaybackBoundary.onClearCache?.invoke(); clear = false; message = "Cache clear requested." }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
     TextButton(onClick = { sync?.invoke() }, enabled = sync != null) { Text("Synchronize library now") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Automatic library sync (every 12 hours)", Modifier.weight(1f))
+        Switch(autoSync, onCheckedChange = { autoSync = it; settings.edit().putBoolean("autoSync", it).apply(); refreshSync() })
+    }
     Text("Sleep timer", style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(3) }, label = { Text("Minutes") }, singleLine = true)
     TextButton(onClick = { PlaybackBoundary.onSleep?.invoke(minutes.toInt(), false); message = "Sleep timer requested." },
@@ -145,10 +154,31 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
 internal fun AboutDetails() {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    val settings = OfflineDownloads.settings(context)
+    val scope = rememberCoroutineScope()
+    var optedIn by remember { mutableStateOf(settings.getBoolean("updates", false)) }
+    var checking by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<AvailableRelease?>(null) }
+    var result by remember { mutableStateOf("") }
     Text("Version $version")
     Text("Private, read-only Google Drive access. No backend, advertisements or analytics. Library, history and requested audio stay on this device.")
     TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify"))) }) { Text("GitHub repository") }
     TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/realximanta/xurify/blob/main/docs/PRIVACY_POLICY.md"))) }) { Text("Privacy notice") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Allow GitHub update checks", Modifier.weight(1f))
+        Switch(optedIn, onCheckedChange = { optedIn = it; settings.edit().putBoolean("updates", it).apply(); update = null; result = "" }, enabled = !checking)
+    }
+    TextButton(onClick = { scope.launch {
+        checking = true
+        update = null
+        try { update = checkRelease(version); result = if (update == null) "No newer release with an uploaded APK." else "Update available: " + update?.tag }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { result = "Update check failed. Try again later." }
+        finally { checking = false }
+    } }, enabled = optedIn && !checking) { Text("Check for updates") }
+    if (checking) CircularProgressIndicator()
+    if (result.isNotBlank()) Text(result)
+    update?.let { available -> TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.url))) }) { Text("View release on GitHub") } }
 }
 
 @Composable
