@@ -79,6 +79,7 @@ internal class DriveViewModel(
         run(DriveWork.Loading) {
             val saved = dao.active() ?: return@run
             load(saved, DriveStatus.Cached)
+            AutoSync.schedule(context, saved)
             acquire(saved)
         }
     }
@@ -86,7 +87,7 @@ internal class DriveViewModel(
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
         PlaybackBoundary.block()
-        state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false) }
+        state.value.account?.let { OfflineDownloads.stopAccount(context, it.accountKey, false); AutoSync.stop(context, it.accountKey) }
         session = null
         mutableState.update {
             it.copy(work = DriveWork.Picking, error = null, cancelled = false, tracks = emptyList(), path = emptyList(),
@@ -160,6 +161,7 @@ internal class DriveViewModel(
         }
         val account = dao.activate(identity)
         load(account, DriveStatus.Connected)
+        AutoSync.schedule(context, account)
         session = account.accountKey to token
         PlaybackBoundary.allow()
     }
@@ -251,6 +253,7 @@ internal class DriveViewModel(
             // Replace only once every page has succeeded. A failed scan leaves the old snapshot intact.
             val updated = dao.replace(account.accountKey, verifiedRoot, tracks, System.currentTimeMillis())
             load(updated, DriveStatus.Connected)
+            AutoSync.schedule(context, updated)
         }
     }
 
@@ -265,6 +268,7 @@ internal class DriveViewModel(
             PlaybackBoundary.block()
             session = null
             withContext(Dispatchers.IO) {
+                AutoSync.stop(context, account.accountKey)
                 OfflineDownloads.stopAccount(context, account.accountKey, true)
                 context.getSharedPreferences("playback-queue", Context.MODE_PRIVATE).edit()
                     .remove(playbackKey(account.accountKey, "queue", null)).commit()
@@ -301,6 +305,7 @@ internal class DriveViewModel(
                 DriveStatus.Reauthorize
             } else DriveStatus.Cached
             load(saved, status, showTracks = issue != DriveIssue.WrongAccount)
+            if (issue != DriveIssue.WrongAccount) AutoSync.schedule(context, saved)
             if (issue != DriveIssue.WrongAccount) PlaybackBoundary.allow()
         } else {
             mutableState.update { DriveUiState(work = it.work) }
