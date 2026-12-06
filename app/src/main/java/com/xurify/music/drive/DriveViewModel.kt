@@ -1,5 +1,6 @@
 package com.xurify.music.drive
 
+import com.xurify.music.playback.PlaybackBoundary
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,7 @@ internal class DriveViewModel(
 
     fun chooseAccount(): Intent? {
         if (state.value.work != null) return null
+        PlaybackBoundary.block()
         session = null
         mutableState.update {
             it.copy(work = DriveWork.Picking, error = null, cancelled = false, tracks = emptyList(), path = emptyList(),
@@ -128,6 +130,7 @@ internal class DriveViewModel(
         val account = dao.activate(identity)
         load(account, DriveStatus.Connected)
         session = account.accountKey to token
+        PlaybackBoundary.allow()
     }
 
     private suspend fun verify(selection: Attempt, token: DriveToken): DriveIdentity =
@@ -145,6 +148,7 @@ internal class DriveViewModel(
             verify(selection, token)
         }
         session = account.accountKey to token
+        PlaybackBoundary.allow()
         mutableState.update { it.copy(status = DriveStatus.Connected) }
         return token
     }
@@ -227,6 +231,7 @@ internal class DriveViewModel(
     fun disconnect() {
         val account = state.value.account ?: return
         run(DriveWork.Disconnecting) {
+            PlaybackBoundary.block()
             session = null
             dao.removeAccount(account.accountKey)
             mutableState.value = DriveUiState(work = DriveWork.Disconnecting)
@@ -251,6 +256,7 @@ internal class DriveViewModel(
                 DriveStatus.Reauthorize
             } else DriveStatus.Cached
             load(saved, status, showTracks = issue != DriveIssue.WrongAccount)
+            if (issue != DriveIssue.WrongAccount) PlaybackBoundary.allow()
         } else {
             mutableState.update { DriveUiState(work = it.work) }
         }
