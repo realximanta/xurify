@@ -15,6 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xurify.music.drive.DriveViewModel
 import com.xurify.music.drive.DriveStatus
+import com.xurify.music.drive.LibrarySnapshot
+import com.xurify.music.drive.libraryKey
+import com.xurify.music.drive.DriveTrack
+import android.net.Uri
 import com.xurify.music.playback.PlaybackController
 import com.xurify.music.ui.XurifyApp
 import com.xurify.music.ui.theme.XurifyTheme
@@ -38,7 +42,21 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val state by drive.state.collectAsStateWithLifecycle()
-            val player by playback.state.collectAsStateWithLifecycle()
+            val rawPlayer by playback.state.collectAsStateWithLifecycle()
+            val storedLibrary by drive.library.collectAsStateWithLifecycle()
+            val key = state.libraryKey()
+            val library = storedLibrary.takeIf { key != null && it.accountKey == key } ?: LibrarySnapshot()
+            val player = rawPlayer?.takeIf { value ->
+                val uri = Uri.parse(value.track.key)
+                key != null && uri.scheme == "xurify" && uri.authority == "drive" &&
+                    uri.pathSegments.size == 2 && uri.pathSegments[0] == key
+            }?.let { value ->
+                val uri = Uri.parse(value.track.key)
+                val track = library.tracks.firstOrNull {
+                    it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
+                }
+                value.copy(favourite = track?.fileId in library.favourites, libraryActionsEnabled = track != null)
+            }
             val playerReady by playback.ready.collectAsStateWithLifecycle()
             val consent by drive.consentRequest.collectAsStateWithLifecycle()
             LaunchedEffect(consent) {
@@ -54,10 +72,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             XurifyTheme {
-                XurifyApp(drive = state, driveActions = drive, player = player,
+                XurifyApp(drive = state, driveActions = drive, player = player, library = library,
                     onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
-                    onDriveTrack = if (playerReady && state.work == null && state.status != DriveStatus.Reauthorize) {
-                        { track -> playback.play(state.tracks, track) }
+                    onPlayTracks = if (playerReady && key != null && state.work == null && state.status != DriveStatus.Reauthorize) {
+                        { queue: List<DriveTrack>, track: DriveTrack -> playback.play(queue, track) }
                     } else null,
                     onChooseAccount = {
                     drive.chooseAccount()?.let {

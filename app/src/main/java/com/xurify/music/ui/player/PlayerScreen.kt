@@ -308,6 +308,7 @@ internal fun MiniPlayer(
     onExpand: () -> Unit,
     onTogglePlayback: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleFavourite: (() -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -334,6 +335,12 @@ internal fun MiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (onToggleFavourite != null) {
+            IconToggleButton(state.favourite, { onToggleFavourite() }, enabled = state.libraryActionsEnabled) {
+                Icon(if (state.favourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    stringResource(R.string.favourite), tint = XurifyColors.Lime)
             }
         }
         PlayPause(state.phase, onTogglePlayback, prominent = false)
