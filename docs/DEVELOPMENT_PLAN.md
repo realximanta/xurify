@@ -47,3 +47,6 @@ Update memory.md status when integration is verified.
 
 ## M5 hosted verification update — 2026-12-06
 [CI run 47631169187](https://github.com/realximanta/xurify/actions/runs/47631169187) passed on `0281f34`: lint, unit tests, both debug APK builds, uncached Room v2 schema comparison and all nine Android 15 instrumentation tests (9 passed, 0 failures/errors/skips). Non-destructive migration runtime gate passed. PR #5 remains unmerged for owner review; physical-device and security acceptance remain M6 requirements. See TESTING.md and memory.md for evidence. Preserve v1.0.0; no signing, tags or publication until owner approval of the intended v1.0.1.
+
+## M6 entry — 2026-12-06
+M5 PR #5 is now merged at 0784937, and post-merge CI 47653380574 verified 9/9 instrumentation plus lint/unit/build/schema. M6 remains a separate owner-reviewed security and acceptance milestone; see M6_READINESS.md, TESTING.md and RELEASE_GUIDE.md. v1.0.1 is reserved, never reuse v1.0.0.
