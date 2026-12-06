@@ -70,6 +70,23 @@ class DriveApiTest {
         assertEquals(DriveIssue.InvalidResponse, failure.issue)
     }
 
+    @Test
+    fun rejectsOversizedMetadataAndDotSegmentsBeforeRetryOrNetwork() = runBlocking {
+        var calls = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            calls++
+            reply(chain.request(), 200, "x".repeat(4 * 1024 * 1024 + 1))
+        }.build()
+        val api = DriveApi(http)
+        val token = DriveToken("fixture")
+        val invalidPath = runCatching { api.folder(token, "..") }.exceptionOrNull() as DriveFailure
+        assertEquals(DriveIssue.InvalidResponse, invalidPath.issue)
+        assertEquals(0, calls)
+        val oversized = runCatching { api.identity(token) }.exceptionOrNull() as DriveFailure
+        assertEquals(DriveIssue.InvalidResponse, oversized.issue)
+        assertEquals(1, calls)
+    }
+
     private fun reply(request: okhttp3.Request, code: Int, body: String): Response =
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
             .body(body.toResponseBody("application/json".toMediaType())).build()

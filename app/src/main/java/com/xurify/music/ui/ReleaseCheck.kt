@@ -52,6 +52,8 @@ internal suspend fun checkRelease(current: String, installedCode: Long): Availab
         .header("Accept", "application/vnd.github+json").build()
     client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw IOException("Update check unavailable")
-        newestApkRelease(JSONArray(response.body?.string() ?: throw IOException("Empty response")), current, installedCode)
+        val source = response.body?.source() ?: throw IOException("Empty response")
+        if (source.request(4L * 1024 * 1024 + 1)) throw IOException("Update response too large")
+        newestApkRelease(JSONArray(source.readUtf8()), current, installedCode)
     }
 }

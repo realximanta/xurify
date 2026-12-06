@@ -58,3 +58,5 @@ Record device model, Android/API, screen dimensions, signing certificate match (
 - Verify real signed APK package, version, non-debuggable, SHA-256 file and certificate, OAuth SHA-1, no release secrets/logs, and upgrade retention. Independently review dependency advisories for resolved runtime graph. No distribution without explicit owner acceptance.
 
 Device A (owner): NOT RUN. Device B (brother): NOT RUN. No production APK, live OAuth, certificate match, screenshots or TalkBack evidence available during this branch preparation.
+
+M6 follow-up: require 11 instrumentation cases, including `deletionJournalInvalidatesWorkerBeforeAndAfterCleanup`. CI now audits the unsigned merged release manifest and actual resolved runtime graph using OSV querybatch; any untriaged finding or incomplete evidence blocks acceptance. Verify process death between each journal step, reconnect retry and stale periodic sync epochs; use only fixture accounts in CI. Do not infer real-device deletion or OAuth from these unit/fixture tests.
