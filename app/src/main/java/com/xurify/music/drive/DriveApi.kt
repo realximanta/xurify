@@ -128,6 +128,7 @@ internal class DriveApi(
         query: Map<String, String>,
         parse: (JSONObject) -> T,
     ): T {
+        if (path.any { it.isBlank() || it == "." || it == ".." }) throw DriveFailure(DriveIssue.InvalidResponse)
         val url = base.newBuilder().apply {
             path.forEach { addPathSegment(it) }
             query.forEach { (key, value) -> addQueryParameter(key, value) }
@@ -163,13 +164,19 @@ internal class DriveApi(
             override fun onResponse(call: Call, response: Response) {
                 try {
                     val payload = response.use {
-                        val body = it.body?.string().orEmpty()
+                        val source = it.body?.source()
+                        val body = if (source == null) "" else {
+                            if (source.request(4L * 1024 * 1024 + 1)) throw DriveFailure(DriveIssue.InvalidResponse)
+                            source.readUtf8()
+                        }
                         if (it.isSuccessful) Payload.Ok(body) else Payload.Error(
                             classify(it.code, body),
                             it.header("Retry-After")?.toLongOrNull()?.coerceIn(0L, 15L)?.times(1000),
                         )
                     }
                     continuation.resume(payload)
+                } catch (e: DriveFailure) {
+                    continuation.resumeWithException(e)
                 } catch (_: IOException) {
                     continuation.resumeWithException(DriveFailure(DriveIssue.Offline))
                 }

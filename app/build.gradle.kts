@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
@@ -82,6 +84,8 @@ dependencies {
     implementation(libs.androidx.work)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
+    // Playback uses Guava Futures directly. Pin the patched Android flavor for every app variant.
+    implementation(libs.guava)
     implementation(libs.media3.okhttp)
     implementation(libs.media3.database)
     implementation(platform(libs.androidx.compose.bom))
@@ -109,4 +113,24 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.test.junit4)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+/** Resolve the actual release runtime graph without signing or packaging an APK. */
+tasks.register("exportReleaseDependencies") {
+    val report = layout.buildDirectory.file("reports/security/release-dependencies.txt")
+    outputs.file(report)
+    doLast {
+        val graph = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult
+        check(graph.allDependencies.none { it is UnresolvedDependencyResult }) { "Unresolved release dependency" }
+        val modules = graph.allComponents.mapNotNull { it.id as? ModuleComponentIdentifier }
+            .map { "${it.group}:${it.module}:${it.version}" }.distinct().sorted()
+        check(modules.isNotEmpty())
+        val guava = modules.filter { it.startsWith("com.google.guava:guava:") }
+        check(guava == listOf("com.google.guava:guava:${libs.versions.guava.get()}")) {
+            "Unexpected Guava release runtime resolution: $guava"
+        }
+        val output = report.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(modules.joinToString("\n", postfix = "\n"))
+    }
 }

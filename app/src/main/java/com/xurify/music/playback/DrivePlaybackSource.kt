@@ -78,8 +78,11 @@ internal fun playbackKey(account: String, file: String, revision: String?): Stri
         .joinToString("") { "%02x".format(it) }
 }
 
-internal fun driveMediaUrl(file: String): String = "https://www.googleapis.com/drive/v3/files/"
-    .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
+internal fun driveMediaUrl(file: String): String {
+    require(file.isNotBlank() && file != "." && file != "..") { "Invalid Drive file identifier" }
+    return "https://www.googleapis.com/drive/v3/files/"
+        .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
+}
 
 internal fun DriveTrack.mediaItem(): MediaItem {
     val uri = Uri.Builder().scheme("xurify").authority(if (accountKey == LOCAL_ACCOUNT) "local" else "drive")
@@ -108,6 +111,7 @@ internal class DrivePlaybackAccess(
     private val auth: GoogleDriveAuthorization,
     private val api: DriveApi,
     private val forDownload: Boolean = false,
+    private val erasing: (String) -> Boolean = { false },
 ) {
     private val mutex = Mutex()
     @Volatile private var token: Pair<String, DriveToken>? = null
@@ -118,14 +122,17 @@ internal class DrivePlaybackAccess(
 
     suspend fun validate(spec: DataSpec): DriveAccount {
         if (blocked()) throw PlaybackAccessException()
+        val openedGeneration = currentGeneration()
         val uri = spec.uri
         if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
             throw PlaybackAccessException()
         val (key, file) = uri.pathSegments
+        if (file.isBlank() || file == "." || file == ".." || erasing(key)) throw PlaybackAccessException()
         val active = dao.active()?.takeIf { it.accountKey == key } ?: throw PlaybackAccessException()
         val track = dao.track(key, file) ?: throw PlaybackAccessException()
         if (uri.getQueryParameter("revision") != track.revision.orEmpty() ||
-            spec.key != playbackKey(key, file, track.revision) || blocked())
+            spec.key != playbackKey(key, file, track.revision) || blocked() || erasing(key) ||
+            openedGeneration != currentGeneration())
             throw PlaybackAccessException()
         return active
     }
@@ -233,8 +240,9 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, contex
                     LocalMusic.file(context, uri.pathSegments[1]) ?: throw PlaybackAccessException()
                 } else {
                     val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
-                    OfflineDownloads.valid(context, track)
+                    OfflineDownloads.verifiedForPlayback(context, track)
                 }
+                if (PlaybackBoundary.blocked || lease != PlaybackBoundary.generation) throw PlaybackAccessException()
                 delegate = if (file != null) local else fallback
                 return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
                 } catch (e: Throwable) {

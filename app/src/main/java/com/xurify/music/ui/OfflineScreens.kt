@@ -178,7 +178,9 @@ internal fun OfflineSettings(account: String?, sync: (() -> Unit)?) {
 @Composable
 internal fun AboutDetails() {
     val context = LocalContext.current
-    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
+    val version = packageInfo.versionName.orEmpty()
+    val installedCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)
     val settings = OfflineDownloads.settings(context)
     val scope = rememberCoroutineScope()
     var optedIn by remember { mutableStateOf(settings.getBoolean("updates", false)) }
@@ -196,7 +198,7 @@ internal fun AboutDetails() {
     TextButton(onClick = { scope.launch {
         checking = true
         update = null
-        try { update = checkRelease(version); result = if (update == null) "No newer release with an uploaded APK." else "Update available: " + update?.tag }
+        try { update = checkRelease(version, installedCode); result = if (update == null) "No newer release with matching APK and checksum assets." else "Newer release listed: " + update?.tag + ". Verify its checksum and signing certificate before installing." }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { result = "Update check failed. Try again later." }
         finally { checking = false }

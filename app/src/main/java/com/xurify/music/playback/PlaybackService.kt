@@ -68,7 +68,8 @@ class PlaybackService : MediaSessionService() {
         cache = SimpleCache(streamDirectory(this), evictor, StandaloneDatabaseProvider(this))
         val db = DriveLibraryDb.open(this)
         val library = db.library()
-        val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi())
+        val access = DrivePlaybackAccess(db.drive(), GoogleDriveAuthorization(this), DriveApi(),
+            erasing = { AccountErasure.isPending(this, it) })
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache, this))
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(3) {
@@ -171,7 +172,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackBoundary.onBlock = {
             access.clear()
             recordedMediaId = null
-            savePosition()
+            savePosition(allowBlocked = true)
             saveQueue(allowBlocked = true)
             sleepAtEnd = false
             sleepDeadline = 0
@@ -216,6 +217,7 @@ class PlaybackService : MediaSessionService() {
             try {
                 val local = queuePrefs().getString("last-source", "drive") == "local"
                 val key = if (local) LOCAL_ACCOUNT else db.drive().active()?.accountKey ?: return@launch
+                if (!local && AccountErasure.isPending(this@PlaybackService, key)) return@launch
                 val raw = queuePrefs().getString(playbackKey(key, "queue", null), null) ?: return@launch
                 val snapshot = PlaybackSnapshot.decode(raw) ?: return@launch
                 val tracks = if (local) kotlinx.coroutines.withContext(Dispatchers.IO) { LocalMusic.tracks(this@PlaybackService) }
@@ -223,7 +225,8 @@ class PlaybackService : MediaSessionService() {
                 val available = tracks.map { it.mediaItem() }.associateBy { it.mediaId }
                 val (items, index) = snapshot.resolve(available) ?: return@launch
                 if (player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
-                    generation != PlaybackBoundary.generation || (!local && db.drive().active()?.accountKey != key)) return@launch
+                    generation != PlaybackBoundary.generation || (!local &&
+                        (AccountErasure.isPending(this@PlaybackService, key) || db.drive().active()?.accountKey != key))) return@launch
                 restoring = true
                 try {
                     player.playWhenReady = false
@@ -237,14 +240,14 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun storePosition(id: String, position: Long) {
-        getSharedPreferences("playback-resume", MODE_PRIVATE).edit()
-            .putLong(playbackKey(id, "", null), position.coerceAtLeast(0)).apply()
+    private fun storePosition(id: String, position: Long, allowBlocked: Boolean = false) {
+        if (PlaybackBoundary.blocked && !allowBlocked) return
+        ResumePositions.write(this, id, position)
     }
 
-    private fun savePosition() {
+    private fun savePosition(allowBlocked: Boolean = false) {
         val item = player.currentMediaItem ?: return
-        storePosition(item.mediaId, if (player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition)
+        storePosition(item.mediaId, if (player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition, allowBlocked)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

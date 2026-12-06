@@ -90,6 +90,68 @@ class OfflinePersistenceTest {
         }
     }
 
+    @Test fun resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts() {
+        val accountA = "resume-" + UUID.randomUUID()
+        val accountB = "resume-" + UUID.randomUUID()
+        val a = DriveTrack(accountA, "removed", "Fixture", "audio/mpeg", 4, "old").mediaItem().mediaId
+        val b = DriveTrack(accountB, "same", "Other", "audio/mpeg", 4, "new").mediaItem().mediaId
+        val prefs = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE)
+        val legacy = playbackKey(a, "", null)
+        try {
+            ResumePositions.write(context, a, 123)
+            ResumePositions.write(context, b, 456)
+            assertTrue(prefs.edit().putLong(legacy, 789).commit())
+            assertEquals(123L, ResumePositions.read(context, a))
+            ResumePositions.erase(context, accountA)
+            assertEquals(0L, ResumePositions.read(context, a))
+            assertFalse(prefs.contains(legacy))
+            assertEquals(456L, ResumePositions.read(context, b))
+        } finally {
+            ResumePositions.erase(context, accountA)
+            ResumePositions.erase(context, accountB)
+        }
+    }
+
+    @Test fun deletionJournalInvalidatesWorkerBeforeAndAfterCleanup() {
+        val key = "erase-" + UUID.randomUUID()
+        val track = DriveTrack(key, "same", "Fixture", "audio/mpeg", 4, "v1")
+        val job = register(track)
+        val partial = OfflineDownloads.openPartial(context, track, job)
+        partial.second.use { it.write(byteArrayOf(1, 2, 3, 4)) }
+        try {
+            assertTrue(OfflineDownloads.current(context, track, job))
+            AccountErasure.begin(context, key, "fixture@example.test")
+            assertEquals(key, AccountErasure.pending(context)?.key)
+            assertFalse(OfflineDownloads.current(context, track, job))
+            assertFalse(OfflineDownloads.publish(context, track, job, partial.first))
+            OfflineDownloads.stopAccount(context, key, true)
+            assertFalse(partial.first.exists())
+            AccountErasure.complete(context, key)
+            assertNull(AccountErasure.pending(context))
+            assertFalse(OfflineDownloads.current(context, track, job))
+        } finally {
+            OfflineDownloads.stopAccount(context, key, true)
+            if (AccountErasure.isPending(context, key)) AccountErasure.complete(context, key)
+        }
+    }
+
+    @Test fun sameSizeCorruptDownloadIsNotOpened() {
+        val key = "corrupt-" + UUID.randomUUID()
+        val track = DriveTrack(key, "same", "Fixture", "audio/mpeg", 4, "v1")
+        val job = register(track)
+        try {
+            val part = OfflineDownloads.openPartial(context, track, job)
+            part.second.use { it.write(byteArrayOf(1, 2, 3, 4)) }
+            assertTrue(OfflineDownloads.publish(context, track, job, part.first))
+            val file = checkNotNull(OfflineDownloads.verifiedForPlayback(context, track))
+            file.writeBytes(byteArrayOf(5, 6, 7, 8))
+            assertNotNull(OfflineDownloads.valid(context, track)) // length alone is insufficient
+            assertNull(OfflineDownloads.verifiedForPlayback(context, track))
+            assertEquals("Failed", OfflineDownloads.status(context, track).state)
+            assertFalse(file.exists())
+        } finally { OfflineDownloads.stopAccount(context, key, true) }
+    }
+
     @Test fun cacheEvictsSpansWhenConfiguredLimitShrinks() {
         var limit = 16L
         val evictor = ConfigurableCacheEvictor { limit }

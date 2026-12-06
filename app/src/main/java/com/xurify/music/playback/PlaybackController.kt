@@ -51,8 +51,7 @@ internal class PlaybackController(private val context: Context) {
         val index = queue.indexOf(chosen)
         if (index < 0) return
         val items = queue.map { it.mediaItem() }
-        val position = context.getSharedPreferences("playback-resume", Context.MODE_PRIVATE)
-            .getLong(playbackKey(items[index].mediaId, "", null), 0)
+        val position = ResumePositions.read(context, items[index].mediaId)
         player.setMediaItems(items, index, position.coerceAtLeast(0))
         player.prepare()
         player.play()

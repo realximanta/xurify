@@ -17,3 +17,6 @@ Read memory.md first, then docs/PRODUCT_REQUIREMENTS.md, UI_DESIGN.md, ARCHITECT
 5. Update memory.md status and changelog as needed. Include files changed, commands run, actual results, known limitations, manual setup and next task in handoff. Never create release tags or expose secrets without owner approval.
 
 Recommended first task: scaffold root Android app around existing res/ branding, establish compatible pinned tooling, implement navigation/theme + previews, add CI. Do not claim the UI is accepted until screenshot comparison against branding/ui-reference.svg and the owner-approved mock-up.
+
+## Release gate
+Keep premature v1.0.0 immutable. v1.0.1 (10001) is the intended first functional release. M6 changes require a reviewed separate PR, passing XML instrumentation and schema evidence, and both-device acceptance; no automatic merge. Leave release/internal approval variables unset until explicit owner authorization. Do not sign, tag, publish, or distribute an APK without that authorization; never expose signing material or modify the existing Cloud configuration. The public repository is not a private delivery channel.

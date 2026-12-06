@@ -12,7 +12,10 @@ expected = {
         "migrationAndPersistentCollectionsRemainAccountScoped"},
     "com.xurify.music.playback.OfflinePersistenceTest": {
         "atomicPublicationCancellationAndOfflineReadsAreAccountScoped",
-        "cacheEvictsSpansWhenConfiguredLimitShrinks"},
+        "cacheEvictsSpansWhenConfiguredLimitShrinks",
+        "resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts",
+        "deletionJournalInvalidatesWorkerBeforeAndAfterCleanup",
+        "sameSizeCorruptDownloadIsNotOpened"},
     "com.xurify.music.playback.PlaybackDataSourceTest": {
         "media3SendsRangeAndPreservesRequestedBytes"},
     "com.xurify.music.ui.XurifyAppTest": {
