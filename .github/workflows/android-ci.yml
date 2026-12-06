@@ -49,18 +49,4 @@ jobs:
             echo 'ROOM_V2_SCHEMA_END'
           fi
       - name: Execute Room migration on emulator
-        if: ${{ runner.os == 'Linux' }}
-        run: |
-          if [[ ! -e /dev/kvm ]]; then
-            echo "::warning::No KVM device; migration execution remains unverified."
-            exit 0
-          fi
-          sudo chmod a+rw /dev/kvm
-          sdkmanager --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd --force --name xurify-ci --package 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd xurify-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot >"$RUNNER_TEMP/xurify-emulator.log" 2>&1 &
-          adb="$ANDROID_HOME/platform-tools/adb"
-          trap '"$adb" emu kill || true' EXIT
-          timeout 240 "$adb" wait-for-device
-          timeout 240 bash -c 'until [[ $("$1" shell getprop sys.boot_completed 2>/dev/null | tr -d "\\r") == 1 ]]; do sleep 5; done' _ "$adb"
-          ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.xurify.music.drive.LibraryPersistenceTest
+        run: bash scripts/test-room-emulator.sh
