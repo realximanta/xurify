@@ -31,8 +31,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import android.os.SystemClock
 
 internal const val STREAM_CACHE_BYTES = 128L * 1024 * 1024
@@ -49,7 +47,7 @@ class PlaybackService : MediaSessionService() {
     private var sleepAtEnd = false
     private val sleepCheck = object : Runnable {
         override fun run() {
-            if (sleepDeadline > 0 && SystemClock.elapsedRealtime() >= sleepDeadline) {
+            if (sleepExpired(sleepDeadline, SystemClock.elapsedRealtime())) {
                 player.pause(); sleepDeadline = 0
             }
             handler.postDelayed(this, 500)
@@ -190,7 +188,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackBoundary.onSleep = { minutes, end ->
             sleepAtEnd = end
             player.setPauseAtEndOfMediaItems(end)
-            sleepDeadline = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0
+            sleepDeadline = sleepDeadline(SystemClock.elapsedRealtime(), minutes)
         }
         handler.post(save)
         handler.post(sleepCheck)
@@ -204,13 +202,11 @@ class PlaybackService : MediaSessionService() {
         val current = player.currentMediaItem ?: return
         val uri = Uri.parse(current.mediaId)
         val key = uri.pathSegments.firstOrNull() ?: return
-        val ids = JSONArray()
-        for (i in 0 until player.mediaItemCount) ids.put(player.getMediaItemAt(i).mediaId)
-        val snapshot = JSONObject().put("items", ids).put("current", current.mediaId)
-            .put("position", player.currentPosition.coerceAtLeast(0))
-            .put("shuffle", player.shuffleModeEnabled).put("repeat", player.repeatMode)
+        val ids = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+        val snapshot = PlaybackSnapshot(ids, current.mediaId, player.currentPosition.coerceAtLeast(0),
+            player.shuffleModeEnabled, player.repeatMode)
         queuePrefs().edit().putString("last-source", if (key == LOCAL_ACCOUNT) "local" else "drive")
-            .putString(playbackKey(key, "queue", null), snapshot.toString()).apply()
+            .putString(playbackKey(key, "queue", null), snapshot.encode()).apply()
     }
 
     private fun restoreQueue(db: DriveLibraryDb) {
@@ -220,21 +216,19 @@ class PlaybackService : MediaSessionService() {
                 val local = queuePrefs().getString("last-source", "drive") == "local"
                 val key = if (local) LOCAL_ACCOUNT else db.drive().active()?.accountKey ?: return@launch
                 val raw = queuePrefs().getString(playbackKey(key, "queue", null), null) ?: return@launch
-                val snapshot = JSONObject(raw)
+                val snapshot = PlaybackSnapshot.decode(raw) ?: return@launch
                 val tracks = if (local) kotlinx.coroutines.withContext(Dispatchers.IO) { LocalMusic.tracks(this@PlaybackService) }
                     else db.drive().tracks(key)
                 val available = tracks.map { it.mediaItem() }.associateBy { it.mediaId }
-                val ids = snapshot.getJSONArray("items")
-                val items = (0 until ids.length()).mapNotNull { available[ids.getString(it)] }
-                val index = items.indexOfFirst { it.mediaId == snapshot.getString("current") }
-                if (index < 0 || player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
+                val (items, index) = snapshot.resolve(available) ?: return@launch
+                if (player.mediaItemCount != 0 || PlaybackBoundary.blocked ||
                     generation != PlaybackBoundary.generation || (!local && db.drive().active()?.accountKey != key)) return@launch
                 restoring = true
                 try {
                     player.playWhenReady = false
-                    player.setMediaItems(items, index, snapshot.optLong("position").coerceAtLeast(0))
-                    player.shuffleModeEnabled = snapshot.optBoolean("shuffle")
-                    player.repeatMode = snapshot.optInt("repeat").coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
+                    player.setMediaItems(items, index, snapshot.position)
+                    player.shuffleModeEnabled = snapshot.shuffle
+                    player.repeatMode = snapshot.repeat
                     // Do not prepare or contact Drive until a deliberate play request.
                 } finally { restoring = false }
             } catch (e: CancellationException) { throw e }

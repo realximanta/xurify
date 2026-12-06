@@ -115,10 +115,13 @@ internal object OfflineDownloads {
     }
 
     internal fun publish(context: Context, track: DriveTrack, job: UUID, partial: File): Boolean = synchronized(lock) {
-        if (!current(context, track, job) || !completeDownload(partial.length(), track.bytes)) return@synchronized false
+        if (!current(context, track, job) || !completeDownload(partial.length(), track.bytes) ||
+            partial != File(dir(context, track.accountKey), id(track) + "." + job + ".part")) return@synchronized false
         val file = target(context, track)
         if (!partial.renameTo(file)) return@synchronized false
-        progress(context, track, job, "Complete", file.length())
+        val saved = progress(context, track, job, "Complete", file.length())
+        if (!saved) file.delete()
+        saved
     }
 }
 

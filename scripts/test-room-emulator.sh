@@ -46,13 +46,14 @@ while :; do
     sleep 5
 done
 "$adb" shell input keyevent 82
-./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.xurify.music.drive.LibraryPersistenceTest
+./gradlew --no-daemon :app:connectedDebugAndroidTest
 # Require evidence of an actual passing test; no-device and empty runs are not accepted.
 python3 - <<'PY'
 import pathlib, xml.etree.ElementTree as ET
 reports = pathlib.Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml")
-cases = [case for report in reports for case in ET.parse(report).getroot().iter("testcase")
-         if "LibraryPersistenceTest" in case.attrib.get("classname", "")]
-assert cases and all(not any(c.find(tag) is not None for tag in ("failure", "error", "skipped")) for c in cases), "Migration instrumentation did not pass"
-print("Verified migration test cases:", len(cases))
+cases = [case for report in reports for case in ET.parse(report).getroot().iter("testcase")]
+for name in ("LibraryPersistenceTest", "OfflinePersistenceTest"):
+    selected = [case for case in cases if name in case.attrib.get("classname", "")]
+    assert selected and all(not any(c.find(tag) is not None for tag in ("failure", "error", "skipped")) for c in selected), name + " did not pass"
+    print("Verified", name, "test cases:", len(selected))
 PY
