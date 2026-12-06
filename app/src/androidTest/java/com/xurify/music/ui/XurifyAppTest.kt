@@ -34,7 +34,7 @@ class XurifyAppTest {
         compose.onNodeWithContentDescription("Play").assertDoesNotExist()
         compose.onNodeWithContentDescription("Pause").assertDoesNotExist()
         compose.onNodeWithText("My Google Drive").performClick()
-        compose.onNodeWithText("Google Drive connection is not available in this build.").assertIsDisplayed()
+        compose.onNodeWithText("Connect Google Drive").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Favourites").performClick()
         compose.onNodeWithText("Songs you favourite will appear here.").assertIsDisplayed()

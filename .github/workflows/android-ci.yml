@@ -28,6 +28,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4; validates wrapper
       - name: Install Android SDK platform
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+        run: bash scripts/install-android-sdk.sh
       - name: Verify debug build
-        run: ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          bash scripts/test-release-version.sh
+          ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest

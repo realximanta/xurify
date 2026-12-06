@@ -13,6 +13,8 @@ Owner-only manual configuration. Do not publish console screenshots with private
 9. Monitor actual Drive API usage/errors in Console. Current quota/tier rules may change (Google documents April 1 2027 enforcement transition); do not rely on fixed historic limits. At two users cache metadata, avoid bulk downloads, back off on 403 rate limit and 429. Storage and API egress are distinct.
 10. Troubleshoot: wrong project/API disabled, exact package or SHA mismatch, test account omitted, wrong account, expired grant, missing scope, files not downloadable. Compare APK cert via apksigner and Cloud client SHA; never expose access tokens in bug reports.
 
+M2 uses the Android Google account chooser, then passes that specific account to the native AuthorizationClient for `drive.readonly`. Xurify checks that Drive's own-account email and permission ID match before binding a local library or refreshing an existing session. If Google does not return the identity fields, the app does not activate the account. No OAuth client ID or shared server credentials need to be placed in the app.
+
 Official references (checked 2026-12-05):
 - https://developer.android.com/identity/authorization
 - https://support.google.com/cloud/answer/15544987
