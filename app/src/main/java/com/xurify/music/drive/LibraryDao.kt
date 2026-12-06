@@ -127,6 +127,14 @@ internal abstract class LibraryDao {
     }
 
     @Transaction
+    open suspend fun createWithTrack(key: String, id: String, name: String, file: String) {
+        guard(key)
+        if (track(key, file) == null) return
+        insertPlaylist(LibraryPlaylist(key, id, cleanName(name)))
+        putEntries(listOf(PlaylistTrack(key, id, file, 0)))
+    }
+
+    @Transaction
     open suspend fun rename(key: String, id: String, name: String) {
         guard(key)
         renameRow(key, id, cleanName(name))

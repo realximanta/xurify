@@ -1,5 +1,6 @@
 package com.xurify.music.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +56,17 @@ internal fun LibraryBrowser(
     onBack: (() -> Unit)?,
     onDrive: () -> Unit,
 ) {
+    // Namespace saved text and selected collection by the account, including restored navigation state.
+    key(library.accountKey) {
+        LibraryBrowserContent(page, library, drive, edit, play, onOptions, onBack, onDrive)
+    }
+}
+
+@Composable
+private fun LibraryBrowserContent(
+    page: LibraryPage, library: LibrarySnapshot, drive: DriveUiState, edit: LibraryEdit?,
+    play: PlayTracks?, onOptions: (DriveTrack) -> Unit, onBack: (() -> Unit)?, onDrive: () -> Unit,
+) {
     var query by rememberSaveable(library.accountKey) { mutableStateOf("") }
     var sort by rememberSaveable(library.accountKey) { mutableStateOf(LibrarySort.Title) }
     var filter by rememberSaveable(library.accountKey) { mutableStateOf(LibraryFilter.All) }
@@ -63,6 +75,7 @@ internal fun LibraryBrowser(
     var renameId by remember(library.accountKey) { mutableStateOf<String?>(null) }
     var deleteConfirm by remember(library.accountKey) { mutableStateOf(false) }
     var clearConfirm by remember(library.accountKey) { mutableStateOf(false) }
+    BackHandler(enabled = selected != null) { selected = null }
     val playlist = library.playlists.firstOrNull { it.id == selected }
     val groupPage = page == LibraryPage.Artists || page == LibraryPage.Albums
     val grouping = remember(library.tracks, page) {
@@ -105,6 +118,7 @@ internal fun LibraryBrowser(
                 Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             }
             LibraryStatus(drive, onDrive)
+            if (play == null && library.tracks.isNotEmpty()) LibraryHint(stringResource(R.string.playback_unavailable))
         }
         if (page == LibraryPage.Search) item {
             OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
@@ -196,7 +210,11 @@ internal fun LibraryBrowser(
             else -> {
                 item {
                     LibrarySortControls(sort, { sort = it }, filter, { filter = it })
-                    if (trackList.isEmpty()) LibraryHint(stringResource(if (page == LibraryPage.Search && library.tracks.isEmpty()) R.string.no_songs else page.empty))
+                    if (trackList.isEmpty()) LibraryHint(stringResource(when {
+                        page == LibraryPage.Search && library.tracks.isEmpty() -> R.string.no_songs
+                        filter != LibraryFilter.All -> R.string.drive_no_match
+                        else -> page.empty
+                    }))
                     if (trackList.isNotEmpty()) TextButton(
                         onClick = { play?.invoke(trackList, trackList.first()) }, enabled = play != null,
                     ) { Text(stringResource(R.string.library_play_all)) }
@@ -350,7 +368,7 @@ internal fun TrackOptionsDialog(track: DriveTrack, library: LibrarySnapshot, edi
                         TextButton(onClick = {
                             val id = UUID.randomUUID().toString()
                             val value = name.trim()
-                            edit { create(key, id, value); add(key, id, track.fileId) }
+                            edit { createWithTrack(key, id, value, track.fileId) }
                             close()
                         }, enabled = name.isNotBlank()) { Text(stringResource(R.string.library_save)) }
                     }

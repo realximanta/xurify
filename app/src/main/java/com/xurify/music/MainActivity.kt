@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 val track = library.tracks.firstOrNull {
                     it.fileId == uri.pathSegments[1] && it.revision.orEmpty() == uri.getQueryParameter("revision").orEmpty()
                 }
-                value.copy(favourite = track?.fileId in library.favourites, libraryActionsEnabled = track != null)
+                value.copy(favourite = track != null && track.fileId in library.favourites, libraryActionsEnabled = track != null)
             }
             val playerReady by playback.ready.collectAsStateWithLifecycle()
             val consent by drive.consentRequest.collectAsStateWithLifecycle()
@@ -75,7 +75,11 @@ class MainActivity : ComponentActivity() {
                 XurifyApp(drive = state, driveActions = drive, player = player, library = library,
                     onPlayerAction = playback::action, onQueueTrack = playback::selectQueue,
                     onPlayTracks = if (playerReady && key != null && state.work == null && state.status != DriveStatus.Reauthorize) {
-                        { queue: List<DriveTrack>, track: DriveTrack -> playback.play(queue, track) }
+                        { queue: List<DriveTrack>, track: DriveTrack ->
+                            val current = drive.state.value
+                            if (current.libraryKey() == track.accountKey && current.work == null &&
+                                current.status != DriveStatus.Reauthorize) playback.play(queue, track)
+                        }
                     } else null,
                     onChooseAccount = {
                     drive.chooseAccount()?.let {
