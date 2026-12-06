@@ -5,6 +5,12 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -43,7 +49,16 @@ class PlaybackService : MediaSessionService() {
             LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES), StandaloneDatabaseProvider(this))
         val access = DrivePlaybackAccess(DriveLibraryDb.open(this).drive(), GoogleDriveAuthorization(this), DriveApi())
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(driveSource(access, cache))
+                .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(3) {
+                    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                        val error = loadErrorInfo.exception
+                        if (error is PlaybackAuthorizationException || error is PlaybackAccessException ||
+                            (error is PlaybackHttpException && !error.retryable)) return C.TIME_UNSET
+                        if (loadErrorInfo.errorCount > 3) return C.TIME_UNSET
+                        return (error as? PlaybackHttpException)?.retryAfterMs ?: super.getRetryDelayMsFor(loadErrorInfo)
+                    }
+                }))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -59,6 +74,22 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player).setSessionActivity(activity)
             .setCallback(object : MediaSession.Callback {
+                override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo,
+                    mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
+                    if (controller.uid != Process.myUid() || PlaybackBoundary.blocked)
+                        return Futures.immediateFuture(emptyList())
+                    // MediaController can send items without LocalConfiguration across the session boundary.
+                    val items = mediaItems.mapNotNull { item ->
+                        val uri = Uri.parse(item.mediaId)
+                        if (uri.scheme != "xurify" || uri.authority != "drive" || uri.pathSegments.size != 2)
+                            null
+                        else item.buildUpon().setUri(uri).setCustomCacheKey(
+                            playbackKey(uri.pathSegments[0], uri.pathSegments[1], uri.getQueryParameter("revision"))
+                        ).build()
+                    }
+                    return Futures.immediateFuture(items)
+                }
+
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     if (controller.uid == Process.myUid()) return super.onConnect(session, controller)
                     if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()

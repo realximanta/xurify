@@ -279,6 +279,7 @@ internal class DriveViewModel(
             } catch (e: Exception) {
                 val issue = e.asIssue()
                 if (issue == DriveIssue.Authorization || issue == DriveIssue.WrongAccount) session = null
+                if (issue == DriveIssue.WrongAccount) PlaybackBoundary.block()
                 mutableState.update {
                     it.copy(
                         error = issue,

@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.xurify.music.playback
 
 import android.net.Uri
@@ -53,6 +55,17 @@ internal fun DriveTrack.mediaItem(): MediaItem {
 
 internal class PlaybackAuthorizationException : IOException("Reconnect Google Drive to resume playback")
 internal class PlaybackAccessException : IOException("Track is not available in the active library")
+internal class PlaybackHttpException(val status: Int, val retryable: Boolean, val retryAfterMs: Long?) : IOException("Drive media HTTP $status")
+
+@UnstableApi
+private fun HttpDataSource.InvalidResponseCodeException.safeFailure(): IOException {
+    val reason = if (responseCode == 403) responseBody.take(8192).toByteArray().toString(Charsets.UTF_8) else ""
+    val retryable = responseCode == 429 || responseCode in 500..599 ||
+        (responseCode == 403 && ("rateLimitExceeded" in reason || "userRateLimitExceeded" in reason))
+    val retryAfter = headerFields.entries.firstOrNull { it.key.equals("Retry-After", true) }?.value?.firstOrNull()
+        ?.toLongOrNull()?.coerceIn(0, 15)?.times(1000)
+    return PlaybackHttpException(responseCode, retryable, retryAfter)
+}
 
 internal class DrivePlaybackAccess(
     private val dao: DriveDao,
@@ -134,12 +147,12 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
                 return try {
                     openWith(token)
                 } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                    if (e.responseCode != 401) throw IOException("Drive media HTTP ${e.responseCode}")
+                    if (e.responseCode != 401) throw e.safeFailure()
                     delegate.close()
                     val fresh = blockingAccess(30_000) { access.tokenFor(dataSpec, token) }
                     try { openWith(fresh) } catch (second: HttpDataSource.InvalidResponseCodeException) {
                         if (second.responseCode == 401) throw PlaybackAuthorizationException()
-                        throw IOException("Drive media HTTP ${second.responseCode}")
+                        throw second.safeFailure()
                     } catch (_: IOException) { throw IOException("Drive media connection failed") }
                 } catch (_: IOException) {
                     throw IOException("Drive media connection failed")
