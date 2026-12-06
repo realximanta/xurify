@@ -240,8 +240,9 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, contex
                     LocalMusic.file(context, uri.pathSegments[1]) ?: throw PlaybackAccessException()
                 } else {
                     val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
-                    OfflineDownloads.valid(context, track)
+                    OfflineDownloads.verifiedForPlayback(context, track)
                 }
+                if (PlaybackBoundary.blocked || lease != PlaybackBoundary.generation) throw PlaybackAccessException()
                 delegate = if (file != null) local else fallback
                 return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
                 } catch (e: Throwable) {

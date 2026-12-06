@@ -14,7 +14,8 @@ expected = {
         "atomicPublicationCancellationAndOfflineReadsAreAccountScoped",
         "cacheEvictsSpansWhenConfiguredLimitShrinks",
         "resumeDeletionCoversRemovedRevisionsAndPreservesOtherAccounts",
-        "deletionJournalInvalidatesWorkerBeforeAndAfterCleanup"},
+        "deletionJournalInvalidatesWorkerBeforeAndAfterCleanup",
+        "sameSizeCorruptDownloadIsNotOpened"},
     "com.xurify.music.playback.PlaybackDataSourceTest": {
         "media3SendsRangeAndPreservesRequestedBytes"},
     "com.xurify.music.ui.XurifyAppTest": {

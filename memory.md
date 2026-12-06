@@ -90,3 +90,5 @@ M6 changes in this review: fix periodic sync account-generation comparison, reje
 M6 is **not complete/accepted** until CI on this change passes, resolved dependency audit and remaining security/runtime gaps are addressed, both devices pass the acceptance matrix and the owner explicitly authorizes release. No real signing or OAuth, physical acceptance, or screenshot comparison claimed.
 
 M6 follow-up adds a crash-resumable account-erasure journal, active-partition removal before cleanup, persistent sync epochs and transaction validation, worker/read rejection during erasure, bounded metadata responses, a second new instrumentation case (11 expected) and unsigned release manifest/runtime OSV evidence gate. CI on exact final head remains pending; no production signing or publication performed.
+
+M6 corruption follow-up: record SHA-256 at atomic download publication, verify offline bytes on playback, reject/remove same-length corrupt copies, legacy first-use hash baseline. Require 12 instrumentation cases including three M6 fixtures; exact-head CI still pending.

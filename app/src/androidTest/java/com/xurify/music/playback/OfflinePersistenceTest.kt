@@ -135,6 +135,23 @@ class OfflinePersistenceTest {
         }
     }
 
+    @Test fun sameSizeCorruptDownloadIsNotOpened() {
+        val key = "corrupt-" + UUID.randomUUID()
+        val track = DriveTrack(key, "same", "Fixture", "audio/mpeg", 4, "v1")
+        val job = register(track)
+        try {
+            val part = OfflineDownloads.openPartial(context, track, job)
+            part.second.use { it.write(byteArrayOf(1, 2, 3, 4)) }
+            assertTrue(OfflineDownloads.publish(context, track, job, part.first))
+            val file = checkNotNull(OfflineDownloads.verifiedForPlayback(context, track))
+            file.writeBytes(byteArrayOf(5, 6, 7, 8))
+            assertNotNull(OfflineDownloads.valid(context, track)) // length alone is insufficient
+            assertNull(OfflineDownloads.verifiedForPlayback(context, track))
+            assertEquals("Failed", OfflineDownloads.status(context, track).state)
+            assertFalse(file.exists())
+        } finally { OfflineDownloads.stopAccount(context, key, true) }
+    }
+
     @Test fun cacheEvictsSpansWhenConfiguredLimitShrinks() {
         var limit = 16L
         val evictor = ConfigurableCacheEvictor { limit }

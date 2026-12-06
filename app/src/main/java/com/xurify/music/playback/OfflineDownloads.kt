@@ -43,6 +43,35 @@ internal object OfflineDownloads {
             prefs(context).getString(id(track) + ".state", null) == "Complete" }
     }
 
+    // The list UI uses cheap structural validation; only a playback opening
+    // hashes the actual bytes, on Media3's loading thread, outside the lock.
+    fun verifiedForPlayback(context: Context, track: DriveTrack): File? {
+        val key = id(track)
+        val snapshot = synchronized(lock) {
+            val file = valid(context, track) ?: return null
+            Triple(file, prefs(context).getString(key + ".sha256", null), file.lastModified())
+        }
+        val (file, expected, modified) = snapshot
+        val actual = try { sha256File(file) } catch (_: IOException) { null }
+        return synchronized(lock) {
+            val p = prefs(context)
+            if (valid(context, track) != file || file.lastModified() != modified ||
+                p.getString(key + ".sha256", null) != expected) return@synchronized null
+            if (actual == null || (expected != null && expected != actual)) {
+                // Do not hand corrupt data to the decoder. Online callers can
+                // stream; offline callers receive the existing unavailable error.
+                check(p.edit().remove(key + ".job").remove(key + ".sha256")
+                    .putString(key + ".state", "Failed").putLong(key + ".bytes", 0).commit())
+                file.delete()
+                return@synchronized null
+            }
+            // Legacy M5 downloads already passed publication checks but had no
+            // persisted SHA-256; establish their baseline on first opening.
+            if (expected == null && !p.edit().putString(key + ".sha256", actual).commit()) return@synchronized null
+            file
+        }
+    }
+
     fun status(context: Context, track: DriveTrack): DownloadStatus = synchronized(lock) {
         val key = id(track)
         val state = prefs(context).getString(key + ".state", "Available").orEmpty()
@@ -61,7 +90,7 @@ internal object OfflineDownloads {
                 if (settings(context).getBoolean("wifi", true)) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
             .addTag(accountTag(track.accountKey)).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         if (!prefs(context).edit().putString(key + ".job", request.id.toString()).putString(key + ".owner", accountTag(track.accountKey))
-                .putString(key + ".state", "Queued").putLong(key + ".bytes", 0).commit()) return@synchronized
+                .putString(key + ".state", "Queued").putLong(key + ".bytes", 0).remove(key + ".sha256").commit()) return@synchronized
         WorkManager.getInstance(context).enqueueUniqueWork(key, ExistingWorkPolicy.REPLACE, request)
     }
 
@@ -77,7 +106,7 @@ internal object OfflineDownloads {
     fun remove(context: Context, track: DriveTrack) = synchronized(lock) {
         val key = id(track)
         transfers.remove(key)?.call?.cancel()
-        prefs(context).edit().remove(key + ".job").remove(key + ".state").remove(key + ".bytes").remove(key + ".owner").commit()
+        check(prefs(context).edit().remove(key + ".job").remove(key + ".state").remove(key + ".bytes").remove(key + ".owner").remove(key + ".sha256").commit())
         WorkManager.getInstance(context).cancelUniqueWork(key)
         dir(context, track.accountKey).listFiles()?.filter { it.name.startsWith(key + ".") }?.forEach { it.delete() }
     }
@@ -91,7 +120,7 @@ internal object OfflineDownloads {
         p.all.filter { it.key.endsWith(".owner") && it.value == tag }.keys.forEach { owner ->
             val key = owner.removeSuffix(".owner")
             edit.remove(key + ".job")
-            if (erase) edit.remove(owner).remove(key + ".state").remove(key + ".bytes")
+            if (erase) edit.remove(owner).remove(key + ".state").remove(key + ".bytes").remove(key + ".sha256")
             else if (p.getString(key + ".state", "") != "Complete") edit.putString(key + ".state", "Cancelled").putLong(key + ".bytes", 0)
         }
         check(edit.commit())
@@ -168,15 +197,33 @@ internal object OfflineDownloads {
         partial to FileOutputStream(partial)
     }
 
-    internal fun publish(context: Context, track: DriveTrack, job: UUID, partial: File): Boolean = synchronized(lock) {
+    internal fun publish(context: Context, track: DriveTrack, job: UUID, partial: File, digest: String? = null): Boolean = synchronized(lock) {
         if (!current(context, track, job) || !completeDownload(partial.length(), track.bytes) ||
             partial != File(dir(context, track.accountKey), id(track) + "." + job + ".part")) return@synchronized false
+        val checksum = digest ?: sha256File(partial)
+        if (!checksum.matches(Regex("[0-9a-f]{64}"))) return@synchronized false
         val file = target(context, track)
         if (!partial.renameTo(file)) return@synchronized false
-        val saved = progress(context, track, job, "Complete", file.length())
+        val key = id(track)
+        val saved = prefs(context).edit().putString(key + ".state", "Complete")
+            .putLong(key + ".bytes", file.length()).putString(key + ".sha256", checksum).commit()
         if (!saved) file.delete()
         saved
     }
+}
+
+private fun sha256File(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 internal fun completeDownload(actual: Long, expected: Long?): Boolean = expected != null && expected > 0 && actual == expected
@@ -206,6 +253,7 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             val remote = api.mediaRevision(token, file)
             if (remote.revision.orEmpty() != revision || remote.bytes != track.bytes) throw IOException("Remote revision changed")
             val digest = MessageDigest.getInstance("MD5")
+            val sha256 = MessageDigest.getInstance("SHA-256")
             fun request(): okhttp3.Response {
                 val call = client.newCall(Request.Builder().url(driveMediaUrl(file))
                     .header("Authorization", "Bearer ${token.value}").header("Accept-Encoding", "identity").build())
@@ -240,6 +288,7 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                             if (count > expected) throw IOException("Size mismatch")
                             output.write(buffer, 0, n)
                             digest.update(buffer, 0, n)
+                            sha256.update(buffer, 0, n)
                             if (count - last >= 256 * 1024) {
                                 if (!store.progress(applicationContext, track, id, "Downloading", count)) throw CancellationException()
                                 last = count
@@ -253,7 +302,8 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             val md5 = digest.digest().joinToString("") { "%02x".format(it) }
             if (remote.md5 != null && !remote.md5.equals(md5, ignoreCase = true)) throw IOException("Checksum mismatch")
             if (api.mediaRevision(token, file) != remote) throw IOException("Remote revision changed")
-            if (!allowed() || !store.publish(applicationContext, track, id, checkNotNull(partial))) throw CancellationException()
+            val checksum = sha256.digest().joinToString("") { "%02x".format(it) }
+            if (!allowed() || !store.publish(applicationContext, track, id, checkNotNull(partial), checksum)) throw CancellationException()
             Result.success()
         } catch (e: CancellationException) {
             throw e

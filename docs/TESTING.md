@@ -60,3 +60,5 @@ Record device model, Android/API, screen dimensions, signing certificate match (
 Device A (owner): NOT RUN. Device B (brother): NOT RUN. No production APK, live OAuth, certificate match, screenshots or TalkBack evidence available during this branch preparation.
 
 M6 follow-up: require 11 instrumentation cases, including `deletionJournalInvalidatesWorkerBeforeAndAfterCleanup`. CI now audits the unsigned merged release manifest and actual resolved runtime graph using OSV querybatch; any untriaged finding or incomplete evidence blocks acceptance. Verify process death between each journal step, reconnect retry and stale periodic sync epochs; use only fixture accounts in CI. Do not infer real-device deletion or OAuth from these unit/fixture tests.
+
+M6 corruption follow-up: require **12** instrumentation cases with zero errors/failures/skips, including `sameSizeCorruptDownloadIsNotOpened`. Verify corrupted offline audio is rejected, retry/online fallback and normal offline seeking on both phones; large-file hashing latency and pre-M6 first-use baseline remain acceptance items.
