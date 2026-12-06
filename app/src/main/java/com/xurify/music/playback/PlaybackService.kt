@@ -70,6 +70,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }).build()
         PlaybackBoundary.onBlock = {
+            access.clear()
             savePosition()
             player.stop()
             player.clearMediaItems()

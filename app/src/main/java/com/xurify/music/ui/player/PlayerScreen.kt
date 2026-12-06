@@ -69,9 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xurify.music.R
-import com.xurify.music.ui.components.ArtworkThumbnail
 import com.xurify.music.ui.components.FallbackArtwork
-import com.xurify.music.ui.components.Waveform
 import com.xurify.music.ui.theme.XurifyColors
 
 @Composable

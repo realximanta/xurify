@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -26,8 +27,10 @@ import java.util.concurrent.TimeUnit
 internal object PlaybackBoundary {
     @Volatile var blocked = false
         private set
+    @Volatile var generation = 0L
+        private set
     var onBlock: (() -> Unit)? = null
-    fun block() { blocked = true; onBlock?.invoke() }
+    fun block() { blocked = true; generation++; onBlock?.invoke() }
     fun allow() { blocked = false }
 }
 
@@ -57,7 +60,9 @@ internal class DrivePlaybackAccess(
     private val api: DriveApi,
 ) {
     private val mutex = Mutex()
-    private var token: Pair<String, DriveToken>? = null
+    @Volatile private var token: Pair<String, DriveToken>? = null
+    private var generation = -1L
+    fun clear() { token = null }
 
     suspend fun validate(spec: DataSpec): DriveAccount {
         if (PlaybackBoundary.blocked) throw PlaybackAccessException()
@@ -75,6 +80,8 @@ internal class DrivePlaybackAccess(
 
     suspend fun tokenFor(spec: DataSpec, rejected: DriveToken? = null): DriveToken = mutex.withLock {
         val account = validate(spec)
+        val currentGeneration = PlaybackBoundary.generation
+        if (generation != currentGeneration) { token = null; generation = currentGeneration }
         val cached = token?.takeIf { it.first == account.accountKey }?.second
         if (cached != null && cached !== rejected) return@withLock cached
         try {
@@ -88,6 +95,7 @@ internal class DrivePlaybackAccess(
             }
             api.identity(fresh).verifyAccount(account.email, account.accountKey)
             validate(spec)
+            if (currentGeneration != PlaybackBoundary.generation) throw PlaybackAccessException()
             token = account.accountKey to fresh
             fresh
         } catch (e: DriveFailure) {
@@ -110,6 +118,9 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
         object : DataSource by delegate {
             private var originalUri: Uri? = null
             override fun getUri(): Uri? = originalUri
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = try {
+                delegate.read(buffer, offset, length)
+            } catch (_: IOException) { throw IOException("Drive media read failed") }
             override fun open(dataSpec: DataSpec): Long {
                 originalUri = dataSpec.uri
                 fun openWith(token: DriveToken): Long {
@@ -119,17 +130,17 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
                         .build()
                     return delegate.open(request)
                 }
-                val token = runBlocking { withTimeout(30_000) { access.tokenFor(dataSpec) } }
+                val token = blockingAccess(30_000) { access.tokenFor(dataSpec) }
                 return try {
                     openWith(token)
                 } catch (e: HttpDataSource.InvalidResponseCodeException) {
                     if (e.responseCode != 401) throw IOException("Drive media HTTP ${e.responseCode}")
                     delegate.close()
-                    val fresh = runBlocking { withTimeout(30_000) { access.tokenFor(dataSpec, token) } }
+                    val fresh = blockingAccess(30_000) { access.tokenFor(dataSpec, token) }
                     try { openWith(fresh) } catch (second: HttpDataSource.InvalidResponseCodeException) {
                         if (second.responseCode == 401) throw PlaybackAuthorizationException()
                         throw IOException("Drive media HTTP ${second.responseCode}")
-                    }
+                    } catch (_: IOException) { throw IOException("Drive media connection failed") }
                 } catch (_: IOException) {
                     throw IOException("Drive media connection failed")
                 }
@@ -139,7 +150,16 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache): DataS
     val cached = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream)
     // Check account, current revision and membership even for a fully cached read.
     return ResolvingDataSource.Factory(cached) { spec ->
-        runBlocking { withTimeout(10_000) { access.validate(spec) } }
+        blockingAccess(10_000) { access.validate(spec) }
         spec
     }
+}
+
+private fun <T> blockingAccess(timeout: Long, block: suspend () -> T): T = try {
+    runBlocking { withTimeout(timeout) { block() } }
+} catch (_: TimeoutCancellationException) {
+    throw IOException("Drive authorization timed out")
+} catch (_: InterruptedException) {
+    Thread.currentThread().interrupt()
+    throw IOException("Drive request interrupted")
 }

@@ -1,6 +1,6 @@
 # Development plan and agent work packages
 
-Status at handoff: docs and branding resources only. No source scaffold, Gradle wrapper, GitHub Actions, device testing or APK confirmed. Do not mark tasks done without evidence. Owner controls tags and secrets.
+Status: M1 and M2 merged; main Android CI passed before M3. M3 implementation is under review; device acceptance and M3 build verification remain open. Do not mark tasks done without evidence. Owner controls tags and secrets.
 
 | Milestone | Deliverable | Dependencies | Exit criteria |
 |---|---|---|---|
