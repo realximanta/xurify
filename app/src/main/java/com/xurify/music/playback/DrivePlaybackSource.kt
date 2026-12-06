@@ -50,7 +50,7 @@ internal fun driveMediaUrl(file: String): String = "https://www.googleapis.com/d
     .toHttpUrl().newBuilder().addPathSegment(file).addQueryParameter("alt", "media").build().toString()
 
 internal fun DriveTrack.mediaItem(): MediaItem {
-    val uri = Uri.Builder().scheme("xurify").authority("drive")
+    val uri = Uri.Builder().scheme("xurify").authority(if (accountKey == LOCAL_ACCOUNT) "local" else "drive")
         .appendPath(accountKey).appendPath(fileId).appendQueryParameter("revision", revision.orEmpty()).build()
     return MediaItem.Builder().setMediaId(uri.toString()).setUri(uri)
         .setCustomCacheKey(playbackKey(accountKey, fileId, revision))
@@ -186,8 +186,18 @@ internal fun driveSource(access: DrivePlaybackAccess, cache: SimpleCache, contex
                 local.addTransferListener(transferListener)
             }
             override fun open(dataSpec: DataSpec): Long {
-                val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
-                val file = OfflineDownloads.valid(context, track)
+                if (PlaybackBoundary.blocked) throw PlaybackAccessException()
+                val uri = dataSpec.uri
+                val file = if (uri.scheme == "xurify" && uri.authority == "local") {
+                    if (uri.pathSegments.size != 2 || uri.pathSegments[0] != LOCAL_ACCOUNT ||
+                        uri.pathSegments[1] != uri.getQueryParameter("revision") ||
+                        dataSpec.key != playbackKey(LOCAL_ACCOUNT, uri.pathSegments[1], uri.pathSegments[1]))
+                        throw PlaybackAccessException()
+                    LocalMusic.file(context, uri.pathSegments[1]) ?: throw PlaybackAccessException()
+                } else {
+                    val track = blockingAccess(10_000) { access.trackFor(dataSpec) }
+                    OfflineDownloads.valid(context, track)
+                }
                 delegate = if (file != null) local else fallback
                 return delegate.open(if (file != null) dataSpec.buildUpon().setUri(Uri.fromFile(file)).build() else dataSpec)
             }
