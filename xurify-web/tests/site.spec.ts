@@ -42,3 +42,9 @@ test('404 recovery and metadata files',async({page,request})=>{
  const sitemap=await request.get(path('sitemap.xml'));expect(sitemap.ok()).toBeTruthy();for(const [r] of routes)expect(await sitemap.text()).toContain('<loc>'+site.url+r+'</loc>');
  const robots=await request.get(path('robots.txt'));expect(robots.ok()).toBeTruthy();expect(await robots.text()).toContain('Sitemap: '+site.url+'sitemap.xml');
 });
+
+if(process.env.XURIFY_LIVE_TEST==='1')test('live missing page has custom 404 and valid recovery link',async({page})=>{
+ const response=await page.goto(path('__xurify_missing_page__/'));expect(response?.status()).toBe(404);
+ await expect(page.getByText('Nothing playing here.')).toBeVisible();
+ await page.getByRole('link',{name:'Back to Xurify'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
+});

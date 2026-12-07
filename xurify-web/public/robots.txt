@@ -1,3 +1,3 @@
 User-agent: *
-Allow: /xurify/
-Sitemap: https://realximanta.github.io/xurify/sitemap.xml
+Allow: /
+Sitemap: https://xurify.ximanta.xyz/sitemap.xml

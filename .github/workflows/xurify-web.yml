@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 env:
-  XURIFY_SITE_URL: ${{ vars.XURIFY_SITE_URL || 'https://realximanta.github.io/xurify/' }}
+  XURIFY_SITE_URL: https://xurify.ximanta.xyz/
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -36,12 +36,15 @@ jobs:
           name: xurify-web-lockfile
           path: xurify-web/package-lock.json
           if-no-files-found: error
+      - name: Inspect public domain DNS and HTTPS (diagnostic only before deployment)
+        continue-on-error: true
+        run: node scripts/check-domain.mjs
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run check
       - run: npm run build
       - name: Verify build paths, metadata and no CNAME
-        run: node scripts/verify-build.mjs
+        run: node scripts/verify-build.mjs --production
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - uses: actions/upload-artifact@v4
@@ -75,3 +78,33 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+  verify-live:
+    needs: deploy
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: xurify-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify DNS and HTTPS after publishing
+        run: node scripts/check-domain.mjs --require-live
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Test published website on desktop and mobile
+        env:
+          XURIFY_LIVE_TEST: '1'
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xurify-web-live-playwright-report
+          path: |
+            xurify-web/test-results/
+            xurify-web/playwright-report/
+          if-no-files-found: ignore
