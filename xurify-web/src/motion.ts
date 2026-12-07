@@ -6,8 +6,11 @@ import Lenis from 'lenis';
 
 export function mount(stage: HTMLElement, reduced: MediaQueryList): (() => void) | undefined {
   if (reduced.matches) return;
+  // Small/coarse-pointer screens have a tighter render budget. Preserve the
+  // silhouette and material while reducing GPU fill and multisampling work.
+  const compact = matchMedia('(pointer:coarse)').matches || innerWidth < 760;
   let renderer: THREE.WebGLRenderer;
-  try { renderer = new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'}); }
+  try { renderer = new THREE.WebGLRenderer({alpha:true,antialias:!compact,powerPreference:'low-power'}); }
   catch { return; }
   gsap.registerPlugin(ScrollTrigger);
   const scene = new THREE.Scene();
@@ -19,14 +22,14 @@ export function mount(stage: HTMLElement, reduced: MediaQueryList): (() => void)
     shader.fragmentShader = 'varying vec3 vSurface;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nfloat bands = sin(vSurface.y * 58.0); diffuseColor.rgb *= 1.0 + 0.032 * bands / (1.0 + fwidth(vSurface.y) * 58.0);');
   };
   const bars = [20,38,58,78,58,38,20].map((height,i) => {
-    const mesh = new THREE.Mesh(new RoundedBoxGeometry(.63,height/12,.95,4,.29),finish);
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(.63,height/12,.95,compact ? 3 : 4,.29),finish);
     mesh.position.x = (i-3)*1.08; group.add(mesh); return mesh;
   });
   scene.add(new THREE.HemisphereLight(0xeeffd0,0x26300d,1.9));
   const key = new THREE.DirectionalLight(0xffffff,3); key.position.set(-5,7,8);
   const rim = new THREE.DirectionalLight(0xb7ff43,2.4); rim.position.set(6,-3,-5);
   scene.add(key,rim);
-  renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth < 760 ? 1.25 : 1.5));
+  renderer.setPixelRatio(Math.min(devicePixelRatio,compact ? 1 : 1.5));
   renderer.setClearColor(0,0);
   renderer.domElement.setAttribute('aria-hidden','true');
   stage.append(renderer.domElement);
@@ -56,11 +59,11 @@ export function mount(stage: HTMLElement, reduced: MediaQueryList): (() => void)
   desktop.add('(min-width: 1000px) and (min-height: 700px) and (pointer:fine)',()=>{
     gsap.fromTo('.signal',{xPercent:3},{xPercent:-2,ease:'none',scrollTrigger:{trigger:'.cloud',start:'center center',end:'+=160',pin:true,scrub:true}});
   });
-  let lastFrame=0;
+  let lastFrame=0, frameRate=compact ? 24 : 45, slowFrames=0, enhanced=false;
   function tick(t:number){
     if(disposed||document.hidden)return;
     lenis.raf(t*1000);
-    if(!visible || t-lastFrame < 1/45)return;
+    if(!visible || t-lastFrame < 1/frameRate)return;
     lastFrame=t;
     const p=state.progress;
     group.rotation.y+=(.34+aim.x*.6+p*.7-group.rotation.y)*.075;
@@ -69,8 +72,16 @@ export function mount(stage: HTMLElement, reduced: MediaQueryList): (() => void)
     group.scale.setScalar(.86+.14*state.entrance);
     bars.forEach((bar,i)=>{bar.scale.y=1+.032*Math.sin(t*1.7+i*.62)+p*.13*Math.sin(i*.8+p*4);});
     camera.position.z=Math.max(15,15/camera.aspect)-p*1.5;
-    try{renderer.render(scene,camera);stage.classList.add('enhanced');}
-    catch{dispose();}
+    try {
+      const began=performance.now();
+      renderer.render(scene,camera);
+      if (!enhanced) { stage.classList.add('enhanced'); enhanced=true; }
+      // Back off only when actual render cost exceeds the mobile frame budget.
+      if (compact && frameRate>16) {
+        slowFrames=performance.now()-began>32 ? slowFrames+1 : Math.max(0,slowFrames-1);
+        if (slowFrames>=3) { frameRate=16; slowFrames=0; }
+      }
+    } catch { dispose(); }
   }
   function lost(e:Event){e.preventDefault();dispose();}
   function dispose(){
