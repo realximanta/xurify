@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: xurify-web
@@ -24,9 +24,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Resolve lockfile for initial review only
-        if: hashFiles('xurify-web/package-lock.json') == ''
-        run: npm install --package-lock-only --ignore-scripts --no-audit
       - uses: actions/cache@v4
         with:
           path: ~/.npm
@@ -66,7 +63,7 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
