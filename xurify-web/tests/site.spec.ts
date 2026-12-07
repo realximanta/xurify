@@ -8,7 +8,7 @@ for(const [route,heading] of routes)test(path(route)+' direct navigation, assets
  page.on('requestfailed',r=>errors.push(r.url()+' '+r.failure()?.errorText));
  await page.emulateMedia({reducedMotion:'reduce'});
  const response=await page.goto(path(route));expect(response?.status()).toBe(200);
- await expect(page.locator('h1')).toContainText(heading);
+ await expect(page.locator('h1')).toContainText(heading,{useInnerText:true});
  await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',site.url+route);
  await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content',site.url+route);
  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content',site.url+'social.png');
@@ -20,7 +20,7 @@ for(const [route,heading] of routes)test(path(route)+' direct navigation, assets
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  const links=await page.locator('footer nav a').evaluateAll(els=>els.map(e=>e.getAttribute('href')));
  expect(links).toEqual(routes.map(([r])=>path(r)));
- expect((await page.reload())?.status()).toBe(200);await expect(page.locator('h1')).toContainText(heading);
+ expect((await page.reload())?.status()).toBe(200);await expect(page.locator('h1')).toContainText(heading,{useInnerText:true});
  await page.evaluate(()=>document.fonts.ready);expect(errors).toEqual([]);
 });
 test('release remains gated',async({page})=>{await page.goto(path('download/'));await expect(page.getByText('RELEASE PENDING')).toBeVisible();await expect(page.locator('a[href$=".apk"]')).toHaveCount(0);});
@@ -28,7 +28,7 @@ test('home navigation, keyboard and reduced motion',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await page.goto(path());await expect(page.locator('.sculpture')).toBeVisible();await expect(page.locator('canvas')).toHaveCount(0);
  await page.keyboard.press('Tab');await expect(page.locator('.skip')).toBeFocused();
  await page.getByRole('link',{name:'Explore Xurify'}).click();await expect(page).toHaveURL(new RegExp(path('features/')+'$'));
- await page.getByRole('navigation',{name:'Footer'}).getByRole('link',{name:'Home'}).click();await expect(page.locator('h1')).toContainText('Music belongs');
+ await page.getByRole('navigation',{name:'Footer'}).getByRole('link',{name:'Home'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
 });
 test('Three.js, Lenis and ScrollTrigger mount and respond to scroll',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.emulateMedia({reducedMotion:'no-preference'});await page.goto(path());
@@ -38,7 +38,7 @@ test('Three.js, Lenis and ScrollTrigger mount and respond to scroll',async({page
  await page.emulateMedia({reducedMotion:'reduce'});await expect(stage.locator('canvas')).toHaveCount(0);await expect(stage.locator('.sculpture')).toBeVisible();expect(errors).toEqual([]);
 });
 test('404 recovery and metadata files',async({page,request})=>{
- await page.goto(path('404.html'));await expect(page.getByText('Nothing playing here.')).toBeVisible();await page.getByRole('link',{name:'Back to Xurify'}).click();await expect(page.locator('h1')).toContainText('Music belongs');
+ await page.goto(path('404.html'));await expect(page.getByText('Nothing playing here.')).toBeVisible();await page.getByRole('link',{name:'Back to Xurify'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
  const sitemap=await request.get(path('sitemap.xml'));expect(sitemap.ok()).toBeTruthy();for(const [r] of routes)expect(await sitemap.text()).toContain('<loc>'+site.url+r+'</loc>');
  const robots=await request.get(path('robots.txt'));expect(robots.ok()).toBeTruthy();expect(await robots.text()).toContain('Sitemap: '+site.url+'sitemap.xml');
 });
