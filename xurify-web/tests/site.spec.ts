@@ -48,3 +48,55 @@ if(process.env.XURIFY_LIVE_TEST==='1')test('live missing page has custom 404 and
  await expect(page.getByText('Nothing playing here.')).toBeVisible();
  await page.getByRole('link',{name:'Back to Xurify'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
 });
+
+test('interface study switches with keyboard and keeps illustrative labels',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.goto(path());
+ const screen=page.locator('.handset img');
+ const player=page.getByRole('button',{name:'Now playing',exact:true});
+ await player.focus();await page.keyboard.press('Enter');
+ await expect(player).toHaveAttribute('aria-pressed','true');
+ await expect(screen).toHaveAttribute('src',path('player.svg'));
+ await expect(screen).toHaveAttribute('alt',/design reference/);
+ await expect(page.locator('.device-story figcaption')).toContainText('not an app screenshot');
+ await expect.poll(()=>screen.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBeTruthy();
+ await page.getByRole('button',{name:'Library',exact:true}).click();
+ await expect(screen).toHaveAttribute('src',path('library.svg'));
+ await expect(page.getByRole('button',{name:'Library',exact:true})).toHaveAttribute('aria-pressed','true');
+});
+test('native mobile menu supports Escape and navigation',async({page,isMobile})=>{
+ test.skip(!isMobile,'Mobile viewport only');
+ await page.goto(path());const menu=page.locator('.mobile-menu');const summary=menu.locator('summary');
+ await summary.click();await expect(menu).toHaveAttribute('open','');
+ await page.keyboard.press('Escape');await expect(menu).not.toHaveAttribute('open','');await expect(summary).toBeFocused();
+ await summary.click();await menu.getByRole('link',{name:'Privacy',exact:true}).click();await expect(page).toHaveURL(new RegExp(path('privacy/')+'$'));
+});
+test('WebGL failure leaves the static illustration and usable handset',async({page})=>{
+ await page.addInitScript(()=>{
+  const original=HTMLCanvasElement.prototype.getContext;
+  Object.defineProperty(HTMLCanvasElement.prototype,'getContext',{value:function(this:HTMLCanvasElement,type:string,...args:unknown[]){
+   return type.includes('webgl')?null:Reflect.apply(original,this,[type,...args]);
+  }});
+ });
+ await page.goto(path());
+ await expect(page.locator('.sculpture')).toBeVisible();await expect(page.locator('canvas')).toHaveCount(0);
+ await page.getByRole('button',{name:'Now playing',exact:true}).click();
+ await expect(page.locator('.handset img')).toHaveAttribute('src',path('player.svg'));
+});
+test('six viewport widths, all routes and screenshot evidence',async({page,isMobile},testInfo)=>{
+ test.skip(isMobile,'Viewport matrix runs once');
+ test.setTimeout(120000);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ for(const width of [320,393,768,1024,1440,2560]){
+  await page.setViewportSize({width,height:900});
+  for(const [route] of [...routes,['404.html','']] as const){
+   await page.goto(path(route));await page.evaluate(()=>document.fonts.ready);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+' '+route).toBeTruthy();
+  }
+  if(width===393||width===1440){
+   await page.goto(path());await page.evaluate(()=>document.fonts.ready);
+   await testInfo.attach('hero-'+width,{body:await page.locator('.hero').screenshot(),contentType:'image/png'});
+   await testInfo.attach('device-'+width,{body:await page.locator('.device-story').screenshot(),contentType:'image/png'});
+  }
+ }
+});

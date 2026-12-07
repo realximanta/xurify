@@ -47,6 +47,25 @@ jobs:
         run: node scripts/verify-build.mjs --production
       - run: npx playwright install --with-deps chromium
       - run: npm test
+      - name: Capture Lighthouse desktop and mobile reports
+        if: github.event_name == 'pull_request'
+        env:
+          LIGHTHOUSE_VERSION: '13.7.0'
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/lighthouse
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/xurify-lighthouse-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+          export CHROME_PATH="$(node --input-type=module -e "import {chromium} from '@playwright/test'; console.log(chromium.executablePath())")"
+          npm exec --yes --package="lighthouse@$LIGHTHOUSE_VERSION" -- lighthouse http://127.0.0.1:4173/ --quiet --chrome-flags="--headless --no-sandbox" --only-categories=performance,accessibility,best-practices,seo --output=json --output-path=test-results/lighthouse/mobile.json
+          npm exec --yes --package="lighthouse@$LIGHTHOUSE_VERSION" -- lighthouse http://127.0.0.1:4173/ --quiet --preset=desktop --chrome-flags="--headless --no-sandbox" --only-categories=performance,accessibility,best-practices,seo --output=json --output-path=test-results/lighthouse/desktop.json
+          node --input-type=module -e "import fs from 'node:fs'; for(const mode of ['mobile','desktop']) { const report=JSON.parse(fs.readFileSync('test-results/lighthouse/'+mode+'.json','utf8')); console.log(mode,Object.fromEntries(Object.entries(report.categories).map(([k,v])=>[k,Math.round(v.score*100)]))); if(report.runtimeError) throw Error(report.runtimeError.message); }"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
