@@ -7,3 +7,6 @@ Multi-page static site: generator produces eight standalone HTML documents and 4
 Release state is intentionally curated offline. Use the Android repository release list and owner approval before changing it. v1.0.0 is never a download. A future release must be stable, approved and have the expected APK and checksum; verify authenticity independently. No automated distribution.
 
 Source references (read 2026-12-07): https://github.com/realximanta/xurify/blob/main/README.md ; /blob/main/memory.md ; /blob/main/docs/ARCHITECTURE.md ; /blob/main/docs/PRIVACY_POLICY.md ; /blob/main/docs/RELEASE_GUIDE.md ; /blob/main/docs/UI_DESIGN.md ; /blob/main/branding/logo.svg ; https://github.com/realximanta/xurify/releases . Some handoff documents describe pending review changes; website claims are deliberately qualified.
+
+## Hosting base
+The shared site.config.mjs derives Vite base and metadata from XURIFY_SITE_URL (default https://realximanta.github.io/xurify/). Build validation and browser tests use the same base. The static historical preview is root-mounted only.

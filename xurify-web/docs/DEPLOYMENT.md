@@ -1,14 +1,12 @@
-# Deployment and DNS — do not execute before owner approval
-
-1. Create separate repository `realximanta/xurify-web` after approval; upload reviewed source and real npm lockfile. Configure branch protection and review CI. Use GitHub Pages source: GitHub Actions. Set required reviewers on github-pages environment if available. No Android repository changes.
-2. Run workflow with deploy false, review build/test/audit evidence. Pin action references to reviewed commit SHAs before production. Run workflow manually on main with deploy true only after explicit approval. No public deploy on push/PR.
-3. In the owner domain DNS provider create a CNAME record: host/name `xurify`, target `realximanta.github.io` (no scheme/path), TTL provider default or 300 seconds. Remove conflicting xurify A/AAAA/CNAME records only after checking existing usage and owner approval. If using Cloudflare, DNS-only initially. Verify domain ownership using the exact TXT challenge GitHub supplies; do not invent the token. Configure Pages custom domain `xurify.ximanta.xyz`, verify DNS, enable Enforce HTTPS after certificate issuance. Never alter the root domain. The exact provider UI and current DNS have not been checked.
-4. Verify each path, canonical metadata, sitemap, robots, HTTPS, 404, social preview and certificate. GitHub Pages provides limited control over custom HTTP security headers; no claim of custom CSP/HSTS response headers. Consider a compatible host or owner-approved reverse proxy if full headers are required. No unapproved tracking.
-
-The public/CNAME file is staged only. No domain, repo or deployment changes were made.
-
-## Monorepo import amendment — 2026-12-07
-
-The owner has selected the existing `realximanta/xurify` repository, with the site in `xurify-web/`. This supersedes the separate-repository instructions above. The active workflow is `.github/workflows/xurify-web.yml`; the nested workflow is retained solely as original review material and is not executed by GitHub. Website CI is path-filtered; existing Android workflows are unchanged to preserve required checks and release safety. The workflow uses a read-only token for verification and grants Pages/OIDC write access only to deployment. No Android signing secrets are referenced.
-
-If the lockfile is absent, CI generates a real one using npm and uploads it for review; commit that exact artifact before deployment. CI must pass npm audit, TypeScript, Vite and Playwright. The owner should set repository Settings → Pages → Source: GitHub Actions; configure the custom domain and HTTPS as above, then approve the manual deployment from main. A CNAME file in the build alone does not configure GitHub Pages or DNS.
+# GitHub Pages deployment
+Current official temporary URL: https://realximanta.github.io/xurify/.
+The site is in `xurify-web/`, not a standalone repository. Only `.github/workflows/xurify-web.yml` at the repository root deploys it. The nested workflow is retained as inactive historical review material.
+## Owner setup and deployment
+1. In https://github.com/realximanta/xurify/settings/pages select **GitHub Actions** as Source (not Deploy from a branch/Jekyll). Remove the custom domain from Pages settings; do not configure new DNS records. Enable HTTPS where available. Remove or leave unset repository Actions variable XURIFY_SITE_URL for the default project URL.
+2. Review the PR and successful verification: npm ci, audit, TypeScript, Vite, compiled path validation and Playwright desktop/mobile at /xurify/. The existing committed lockfile must remain unchanged.
+3. After merge and explicit approval, select Actions → Xurify website CI and approved Pages deployment → Run workflow → main → deploy=true. The default false performs verification only. Configure required reviewers on the github-pages environment if available. PR/push cannot publish.
+4. The artifact is solely xurify-web/dist (eight HTML pages, 404, bundled scripts/fonts/styles, metadata and assets); no CNAME. The deploy job has Pages/OIDC write permission only. No Android signing credentials.
+5. Verify the deployment job URL, then visit the home and each of features/, download/, changelog/, about/, privacy/, terms/, support/ directly and refresh; check fonts, styles, mobile layout and animations. Check 404, sitemap.xml, robots.txt and HTTPS. A green verify job with a skipped deploy is not publication.
+## Configuration
+The single HTTPS URL in site.config.mjs is shared by the generator, Vite, build validator and Playwright. For local overrides set XURIFY_SITE_URL (including trailing slash) before building/testing. For CI use the repository Actions variable of the same name. Vite rewrites source/public assets; the generator prefixes navigation and metadata. The optional historical preview is served at localhost root and is not deployed.
+When custom-domain certification is resolved and the owner approves, set XURIFY_SITE_URL=https://xurify.ximanta.xyz/ (root base), configure the custom domain in Pages settings, verify DNS CNAME xurify → realximanta.github.io and domain ownership using the exact GitHub TXT challenge, enable HTTPS, then build/test and manually deploy again. Actions-based Pages does not require a CNAME file. Do not modify live DNS without approval. GitHub Pages controls response headers; a project-level robots.txt is not an origin-wide robots policy.

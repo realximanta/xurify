@@ -1,10 +1,10 @@
 name: Xurify website CI and approved Pages deployment
 on:
   pull_request:
-    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml']
+    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml', 'CNAME']
   push:
     branches: [main, 'feat/xurify-web-import']
-    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml']
+    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml', 'CNAME']
   workflow_dispatch:
     inputs:
       deploy:
@@ -13,6 +13,8 @@ on:
         default: false
 permissions:
   contents: read
+env:
+  XURIFY_SITE_URL: ${{ vars.XURIFY_SITE_URL || 'https://realximanta.github.io/xurify/' }}
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -38,11 +40,8 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run check
       - run: npm run build
-      - name: Verify build paths and custom domain
-        run: |
-          test "$(cat dist/CNAME)" = xurify.ximanta.xyz
-          for page in features download changelog about privacy terms support; do test -f "dist/$page/index.html"; done
-          test -f dist/index.html && test -f dist/404.html
+      - name: Verify build paths, metadata and no CNAME
+        run: node scripts/verify-build.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - uses: actions/upload-artifact@v4
