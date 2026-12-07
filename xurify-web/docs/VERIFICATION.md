@@ -1,0 +1,11 @@
+# Verification report — 2026-12-07
+
+Actual: generated 8 page HTML documents, 404, favicon, social image, robots, sitemap, CNAME and static preview using Node 22. Chromium 144.0.7559.96 via Python Playwright rendered all eight routes' HTML at 320, 393, 1440, 2560 px (32 checks), with visible h1 and no horizontal overflow. Release page had no APK links at all four widths. `review/static-results.json` records results; hero desktop and mobile screenshots visually inspected. Screenshots are actual static fallback rendering via page.set_content, with local CSS and logo inlined. No browser navigation or reload assertions passed: Chromium reported ERR_BLOCKED_BY_ADMINISTRATOR for localhost and intercepted test URL. `scripts/check-static.py` is a pending navigation test; `scripts/check-render.py` is the executed fallback.
+
+npm registry DNS failed, offline lock generation reported ENOTCACHED for @playwright/test. No real lockfile, installed package compatibility, TypeScript checks, Vite production build, npm audit, JS animation, npm Playwright suite, WebGL or Lighthouse measurements. Do not interpret the 32 static checks as full acceptance. No performance scores or claims. CSS and SVG static design is usable without JS. Advanced motion, fonts, cross-browser and device testing still required. Dependency versions and action tags require verification. See architecture/design limitations.
+
+Remaining: actual app screenshots and device mockups, enhanced storytelling/pinned/horizontal/GLSL/device animations, full Lucide integration, production font verification, approved privacy/terms, release gate validation and manual update when appropriate, actual Lighthouse and security audit, approved repo and DNS deployment. No publishing authorization was assumed.
+
+## Monorepo import attempt — 2026-12-07
+
+Node v22.16.0 / npm 10.9.2: registry ping failed EAI_AGAIN; offline `npm install --package-lock-only --ignore-scripts --no-audit` failed ENOTCACHED; audit failed ENOLOCK; TypeScript and build failed TS2688 (`vite/client` missing); npm Playwright command failed because the project dependency was not installed. These are environment/dependency blockers, not verified application compatibility. The original static preview and review images are retained. No real npm lockfile generated locally, no production build or deployment claimed.
