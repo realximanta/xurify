@@ -1,0 +1,81 @@
+name: Xurify website CI and approved Pages deployment
+on:
+  pull_request:
+    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml']
+  push:
+    branches: [main, 'feat/xurify-web-import']
+    paths: ['xurify-web/**', '.github/workflows/xurify-web.yml']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Owner-approved public deployment from main'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: xurify-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve lockfile for initial review only
+        if: hashFiles('xurify-web/package-lock.json') == ''
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-xurify-web-npm-${{ hashFiles('xurify-web/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-xurify-web-npm-
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xurify-web-lockfile
+          path: xurify-web/package-lock.json
+          if-no-files-found: error
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run check
+      - run: npm run build
+      - name: Verify build paths and custom domain
+        run: |
+          test "$(cat dist/CNAME)" = xurify.ximanta.xyz
+          for page in features download changelog about privacy terms support; do test -f "dist/$page/index.html"; done
+          test -f dist/index.html && test -f dist/404.html
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xurify-web-playwright-report
+          path: |
+            xurify-web/test-results/
+            xurify-web/playwright-report/
+          if-no-files-found: ignore
+      - name: Require committed lockfile before publishing
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+        run: git ls-files --error-unmatch package-lock.json && git diff --exit-code -- package-lock.json
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+        with:
+          path: xurify-web/dist
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: xurify-web-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

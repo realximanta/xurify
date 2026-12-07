@@ -1,0 +1,198 @@
+{
+  "browser": "Chromium 144.0.7559.96",
+  "render_checks": [
+    {
+      "width": 1440,
+      "route": "/",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/features",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/download",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/changelog",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/about",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/privacy",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/terms",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1440,
+      "route": "/support",
+      "status": "pass",
+      "scrollWidth": 1440
+    },
+    {
+      "width": 393,
+      "route": "/",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/features",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/download",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/changelog",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/about",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/privacy",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/terms",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 393,
+      "route": "/support",
+      "status": "pass",
+      "scrollWidth": 393
+    },
+    {
+      "width": 320,
+      "route": "/",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/features",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/download",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/changelog",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/about",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/privacy",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/terms",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 320,
+      "route": "/support",
+      "status": "pass",
+      "scrollWidth": 320
+    },
+    {
+      "width": 2560,
+      "route": "/",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/features",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/download",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/changelog",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/about",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/privacy",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/terms",
+      "status": "pass",
+      "scrollWidth": 2560
+    },
+    {
+      "width": 2560,
+      "route": "/support",
+      "status": "pass",
+      "scrollWidth": 2560
+    }
+  ],
+  "scope": "set_content with inline stylesheet and logo; no navigation or WebGL tested"
+}
