@@ -9,3 +9,5 @@ Remaining: actual app screenshots and device mockups, enhanced storytelling/pinn
 ## Monorepo import attempt — 2026-12-07
 
 Node v22.16.0 / npm 10.9.2: registry ping failed EAI_AGAIN; offline `npm install --package-lock-only --ignore-scripts --no-audit` failed ENOTCACHED; audit failed ENOLOCK; TypeScript and build failed TS2688 (`vite/client` missing); npm Playwright command failed because the project dependency was not installed. These are environment/dependency blockers, not verified application compatibility. The original static preview and review images are retained. No real npm lockfile generated locally, no production build or deployment claimed.
+
+Hosted initial CI run 47768462007 generated a genuine lockfile and npm ci succeeded. npm audit failed on Playwright <1.55.1 (GHSA-7mvr-c777-76hp) and Vite 7.0.0–7.3.6 (multiple advisories). Updated exact development pins to Playwright 1.55.1 and Vite 7.3.8 per audit evidence; rerun CI before claiming patched compatibility. No audit suppression.

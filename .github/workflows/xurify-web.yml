@@ -27,6 +27,12 @@ jobs:
       - name: Resolve lockfile for initial review only
         if: hashFiles('xurify-web/package-lock.json') == ''
         run: npm install --package-lock-only --ignore-scripts --no-audit
+      - name: Record public registry lockfile for review
+        if: hashFiles('xurify-web/package-lock.json') != ''
+        run: |
+          if ! git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
+            echo "XURIFY_LOCK_BASE64:$(base64 -w0 package-lock.json)"
+          fi
       - uses: actions/cache@v4
         with:
           path: ~/.npm
