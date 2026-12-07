@@ -1,4 +1,44 @@
 import {test,expect} from '@playwright/test';
-for(const route of ['/','/features/','/download/','/changelog/','/about/','/privacy/','/terms/','/support/'])test(`${route} direct navigation`,async({page})=>{await page.emulateMedia({reducedMotion:'reduce'});await page.goto(route);await expect(page.locator('h1')).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();await page.reload();await expect(page.locator('h1')).toBeVisible();});
-test('release remains gated',async({page})=>{await page.goto('/download/');await expect(page.getByText('RELEASE PENDING')).toBeVisible();await expect(page.locator('a[href$=".apk"]')).toHaveCount(0);});
-test('home navigation and reduced motion',async({page})=>{await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/');await expect(page.locator('.sculpture')).toBeVisible();await expect(page.locator('canvas')).toHaveCount(0);await page.getByRole('link',{name:'Explore Xurify'}).click();await expect(page).toHaveURL(/features/);});
+import {site} from '../site.config.mjs';
+const routes=[['','Music belongs'],['features/','Your library. Your rules.'],['download/','Not released yet.'],['changelog/','Progress, not promises.'],['about/','A little more melody.'],['privacy/','Your data is yours.'],['terms/','Use it responsibly.'],['support/','Need a hand?']] as const;
+const path=(route='')=>site.base+route;
+for(const [route,heading] of routes)test(path(route)+' direct navigation, assets and refresh',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ page.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url());});
+ page.on('requestfailed',r=>errors.push(r.url()+' '+r.failure()?.errorText));
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const response=await page.goto(path(route));expect(response?.status()).toBe(200);
+ await expect(page.locator('h1')).toContainText(heading,{useInnerText:true});
+ await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',site.url+route);
+ await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content',site.url+route);
+ await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content',site.url+'social.png');
+ await expect(page.locator('header img')).toBeVisible();
+ expect(await page.locator('header img').evaluate((el:HTMLImageElement)=>el.complete&&el.naturalWidth>0)).toBeTruthy();
+ expect(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(8, 8, 8)');
+ await page.evaluate(()=>document.fonts.ready);
+ expect(await page.evaluate(()=>[...document.fonts].some(f=>f.family.includes('Manrope')&&f.status==='loaded')&&[...document.fonts].some(f=>f.family.includes('Space Grotesk')&&f.status==='loaded'))).toBeTruthy();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ const links=await page.locator('footer nav a').evaluateAll(els=>els.map(e=>e.getAttribute('href')));
+ expect(links).toEqual(routes.map(([r])=>path(r)));
+ expect((await page.reload())?.status()).toBe(200);await expect(page.locator('h1')).toContainText(heading,{useInnerText:true});
+ await page.evaluate(()=>document.fonts.ready);expect(errors).toEqual([]);
+});
+test('release remains gated',async({page})=>{await page.goto(path('download/'));await expect(page.getByText('RELEASE PENDING')).toBeVisible();await expect(page.locator('a[href$=".apk"]')).toHaveCount(0);});
+test('home navigation, keyboard and reduced motion',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'});await page.goto(path());await expect(page.locator('.sculpture')).toBeVisible();await expect(page.locator('canvas')).toHaveCount(0);
+ await page.keyboard.press('Tab');await expect(page.locator('.skip')).toBeFocused();
+ await page.getByRole('link',{name:'Explore Xurify'}).click();await expect(page).toHaveURL(new RegExp(path('features/')+'$'));
+ await page.getByRole('navigation',{name:'Footer'}).getByRole('link',{name:'Home'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
+});
+test('Three.js, Lenis and ScrollTrigger mount and respond to scroll',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.emulateMedia({reducedMotion:'no-preference'});await page.goto(path());
+ const stage=page.locator('#wave-stage');await expect(stage).toHaveClass(/enhanced/,{timeout:20000});await expect(stage.locator('canvas')).toBeVisible();await expect(page.locator('html')).toHaveClass(/lenis/);
+ await page.evaluate(()=>window.scrollTo({top:Math.round(document.querySelector('.hero')!.getBoundingClientRect().height/2),behavior:'instant'}));
+ await expect.poll(async()=>Number(await stage.getAttribute('data-scroll-progress'))).toBeGreaterThan(0);
+ await page.emulateMedia({reducedMotion:'reduce'});await expect(stage.locator('canvas')).toHaveCount(0);await expect(stage.locator('.sculpture')).toBeVisible();expect(errors).toEqual([]);
+});
+test('404 recovery and metadata files',async({page,request})=>{
+ await page.goto(path('404.html'));await expect(page.getByText('Nothing playing here.')).toBeVisible();await page.getByRole('link',{name:'Back to Xurify'}).click();await expect(page.locator('h1')).toContainText('Music belongs',{useInnerText:true});
+ const sitemap=await request.get(path('sitemap.xml'));expect(sitemap.ok()).toBeTruthy();for(const [r] of routes)expect(await sitemap.text()).toContain('<loc>'+site.url+r+'</loc>');
+ const robots=await request.get(path('robots.txt'));expect(robots.ok()).toBeTruthy();expect(await robots.text()).toContain('Sitemap: '+site.url+'sitemap.xml');
+});
