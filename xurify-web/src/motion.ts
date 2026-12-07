@@ -3,27 +3,87 @@ import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {gsap} from 'gsap';
 import {ScrollTrigger} from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
-export function mount(stage:HTMLElement,reduced:MediaQueryList):void {
- if(reduced.matches)return;
- let renderer:THREE.WebGLRenderer;
- try{renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'});}catch{return;}
- gsap.registerPlugin(ScrollTrigger);
- const scene=new THREE.Scene(); const camera=new THREE.PerspectiveCamera(35,1,.1,100);camera.position.set(0,0,19);
- const group=new THREE.Group();scene.add(group); const heights=[20,38,58,78,58,38,20];
- const material=new THREE.MeshStandardMaterial({color:0xa3e635,roughness:.27,metalness:.28});
- const bars=heights.map((h,i)=>{const mesh=new THREE.Mesh(new RoundedBoxGeometry(.66,h/12,.9,4,.32),material);mesh.position.x=(i-3)*1.15;group.add(mesh);return mesh;});
- scene.add(new THREE.HemisphereLight(0xeaffcb,0x222222,2.3));
- const key=new THREE.DirectionalLight(0xffffff,3.2);key.position.set(-5,7,8);scene.add(key);
- const rim=new THREE.DirectionalLight(0xb7ff43,2);rim.position.set(6,-3,-5);scene.add(rim);
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setClearColor(0x000000,0);renderer.domElement.setAttribute('aria-hidden','true');stage.append(renderer.domElement);
- const size=()=>{const w=stage.clientWidth,h=stage.clientHeight;if(w&&h){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}};size();const ro=new ResizeObserver(size);ro.observe(stage);
- let visible=true, disposed=false, px=0,py=0;const io=new IntersectionObserver(e=>{visible=e[0]?.isIntersecting??false;});io.observe(stage);
- const pointer=(e:PointerEvent)=>{const b=stage.getBoundingClientRect();px=(e.clientX-b.left)/b.width-.5;py=(e.clientY-b.top)/b.height-.5;};const reset=()=>{px=0;py=0;};stage.addEventListener('pointermove',pointer);stage.addEventListener('pointerleave',reset);
- const lenis=new Lenis({autoRaf:false,smoothWheel:true,anchors:true});lenis.on('scroll',ScrollTrigger.update);
- const state={scroll:0,entrance:0};const entrance=gsap.to(state,{entrance:1,duration:1.25,ease:'power3.out'});const trigger=ScrollTrigger.create({trigger:'.hero',start:'top top',end:'bottom top',onUpdate:s=>{state.scroll=s.progress;stage.dataset.scrollProgress=String(s.progress);}});
- const tick=(t:number)=>{if(disposed||document.hidden)return;lenis.raf(t*1000);if(!visible)return;group.rotation.y+=(px*.5+.25+state.scroll*.7-group.rotation.y)*.055;group.rotation.x+=(-py*.25-.1-group.rotation.x)*.055;group.rotation.z=-.1;group.scale.setScalar(.85+.15*state.entrance);camera.position.z=19-state.scroll*3;bars.forEach((b,i)=>{b.scale.y=1+Math.sin(t*1.9+i*.7)*.035+Math.sin(i*.85+state.scroll*4)*state.scroll*.18;});renderer.render(scene,camera);};
- function cleanup(){if(disposed)return;disposed=true;gsap.ticker.remove(tick);entrance.kill();trigger.kill();lenis.destroy();ro.disconnect();io.disconnect();stage.removeEventListener('pointermove',pointer);stage.removeEventListener('pointerleave',reset);reduced.removeEventListener('change',onReduced);window.removeEventListener('pagehide',cleanup);renderer.domElement.removeEventListener('webglcontextlost',lost);bars.forEach(b=>b.geometry.dispose());material.dispose();renderer.dispose();renderer.domElement.remove();stage.classList.remove('enhanced');delete stage.dataset.scrollProgress;}
- const onReduced=()=>{if(reduced.matches)cleanup();};const lost=(e:Event)=>{e.preventDefault();cleanup();};reduced.addEventListener('change',onReduced);renderer.domElement.addEventListener('webglcontextlost',lost);window.addEventListener('pagehide',cleanup,{once:true});
- try{renderer.render(scene,camera);stage.classList.add('enhanced');gsap.ticker.add(tick);}catch{cleanup();return;}
 
+export function mount(stage: HTMLElement, reduced: MediaQueryList): (() => void) | undefined {
+  if (reduced.matches) return;
+  let renderer: THREE.WebGLRenderer;
+  try { renderer = new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'}); }
+  catch { return; }
+  gsap.registerPlugin(ScrollTrigger);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(33,1,.1,60);
+  const group = new THREE.Group(); scene.add(group);
+  const finish = new THREE.MeshStandardMaterial({color:0xa3e635,roughness:.3,metalness:.32});
+  finish.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 vSurface;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface = position;');
+    shader.fragmentShader = 'varying vec3 vSurface;\n' + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nfloat bands = sin(vSurface.y * 58.0); diffuseColor.rgb *= 1.0 + 0.032 * bands / (1.0 + fwidth(vSurface.y) * 58.0);');
+  };
+  const bars = [20,38,58,78,58,38,20].map((height,i) => {
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(.63,height/12,.95,4,.29),finish);
+    mesh.position.x = (i-3)*1.08; group.add(mesh); return mesh;
+  });
+  scene.add(new THREE.HemisphereLight(0xeeffd0,0x26300d,1.9));
+  const key = new THREE.DirectionalLight(0xffffff,3); key.position.set(-5,7,8);
+  const rim = new THREE.DirectionalLight(0xb7ff43,2.4); rim.position.set(6,-3,-5);
+  scene.add(key,rim);
+  renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth < 760 ? 1.25 : 1.5));
+  renderer.setClearColor(0,0);
+  renderer.domElement.setAttribute('aria-hidden','true');
+  stage.append(renderer.domElement);
+  const resize = () => {
+    const w=stage.clientWidth,h=stage.clientHeight;
+    if (w&&h) { renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+  };
+  resize();
+  const ro=new ResizeObserver(resize); ro.observe(stage);
+  let visible=true,disposed=false;
+  const io=new IntersectionObserver(([entry])=>{visible=!!entry?.isIntersecting;}); io.observe(stage);
+  const aim=new THREE.Vector2();
+  const pointer=(e:PointerEvent)=>{const b=stage.getBoundingClientRect();if(b.width&&b.height)aim.set((e.clientX-b.left)/b.width-.5,(e.clientY-b.top)/b.height-.5);};
+  const reset=()=>{aim.set(0,0);};
+  stage.addEventListener('pointermove',pointer);stage.addEventListener('pointerleave',reset);
+  // Leave keyboard, touch, anchors and history to the native browser.
+  const lenis=new Lenis({autoRaf:false,smoothWheel:matchMedia('(pointer:fine)').matches,anchors:false});
+  lenis.on('scroll',ScrollTrigger.update);
+  const state={progress:0,entrance:0};
+  const animations=gsap.context(()=>{
+    gsap.to(state,{entrance:1,duration:.95,ease:'power3.out'});
+    gsap.to(state,{progress:1,ease:'none',scrollTrigger:{trigger:'.hero',start:'top top',end:'bottom top',scrub:true,onUpdate:s=>{stage.dataset.scrollProgress=String(s.progress);}}});
+    gsap.fromTo('.signal-line',{backgroundPositionX:'0px'},{backgroundPositionX:'88px',ease:'none',scrollTrigger:{trigger:'.cloud',start:'top bottom',end:'bottom top',scrub:true}});
+    gsap.fromTo('.handset',{rotationY:-17,rotationZ:5,y:14},{rotationY:4,rotationZ:-2,y:-10,ease:'none',scrollTrigger:{trigger:'.device-story',start:'top bottom',end:'bottom top',scrub:true}});
+  });
+  const desktop=gsap.matchMedia();
+  desktop.add('(min-width: 1000px) and (min-height: 700px) and (pointer:fine)',()=>{
+    gsap.fromTo('.signal',{xPercent:3},{xPercent:-2,ease:'none',scrollTrigger:{trigger:'.cloud',start:'center center',end:'+=160',pin:true,scrub:true}});
+  });
+  let lastFrame=0;
+  function tick(t:number){
+    if(disposed||document.hidden)return;
+    lenis.raf(t*1000);
+    if(!visible || t-lastFrame < 1/45)return;
+    lastFrame=t;
+    const p=state.progress;
+    group.rotation.y+=(.34+aim.x*.6+p*.7-group.rotation.y)*.075;
+    group.rotation.x+=(-.13-aim.y*.3-group.rotation.x)*.075;
+    group.rotation.z=-.14+p*.12;
+    group.scale.setScalar(.86+.14*state.entrance);
+    bars.forEach((bar,i)=>{bar.scale.y=1+.032*Math.sin(t*1.7+i*.62)+p*.13*Math.sin(i*.8+p*4);});
+    camera.position.z=Math.max(15,15/camera.aspect)-p*1.5;
+    try{renderer.render(scene,camera);stage.classList.add('enhanced');}
+    catch{dispose();}
+  }
+  function lost(e:Event){e.preventDefault();dispose();}
+  function dispose(){
+    if(disposed)return;disposed=true;
+    gsap.ticker.remove(tick);desktop.revert();animations.revert();
+    lenis.destroy();ro.disconnect();io.disconnect();
+    stage.removeEventListener('pointermove',pointer);stage.removeEventListener('pointerleave',reset);
+    renderer.domElement.removeEventListener('webglcontextlost',lost);
+    bars.forEach(b=>b.geometry.dispose());finish.dispose();renderer.dispose();
+    renderer.domElement.remove();stage.classList.remove('enhanced');delete stage.dataset.scrollProgress;
+  }
+  renderer.domElement.addEventListener('webglcontextlost',lost);
+  stage.dataset.scrollProgress='0';
+  gsap.ticker.add(tick);
+  return dispose;
 }
