@@ -1,7 +1,6 @@
 package com.xurify.music.ui
 
 import android.graphics.Bitmap
-import android.os.ParcelFileDescriptor
 import java.io.File
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
@@ -110,22 +109,20 @@ class XurifyAppTest {
 
     // Only the synthetic fixture screen is captured, on the CI emulator.
     private fun captureFixture(name: String) {
-        if (android.os.Build.VERSION.SDK_INT < 35) return
+        val args = InstrumentationRegistry.getArguments()
+        if (args.getString("xurifyCaptureFixtures") != "true") return
+        // AGP/UTP provides an app-writable directory and collects it before APK cleanup.
+        val directory = File(checkNotNull(args.getString("additionalTestOutputDir")) {
+            "Missing AGP additionalTestOutputDir for required fixture capture"
+        })
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create fixture output directory" }
         compose.waitForIdle()
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val automation = instrumentation.uiAutomation
-        val context = instrumentation.targetContext
-        val bitmap = checkNotNull(automation.takeScreenshot())
-        val file = File(context.filesDir, "xurify-$name.png")
-        val destination = "/data/local/tmp/xurify-$name.png"
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        val file = File(directory, "$name.png")
         try {
             file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            check(file.length() > 0)
-            val command = "run-as ${context.packageName} cat files/${file.name} > $destination && test -s $destination && echo OK"
-            val output = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
-                .bufferedReader().use { it.readText() }
-            check(output.trim() == "OK") { "Synthetic screenshot export failed" }
-        } finally { bitmap.recycle(); file.delete() }
+            check(file.length() > 0) { "Empty synthetic screenshot" }
+        } finally { bitmap.recycle() }
     }
 
     @Test

@@ -75,16 +75,36 @@ echo "Android boot completed; package manager and ADB ready."
 "$adb" shell settings put global transition_animation_scale 0
 "$adb" shell settings put global animator_duration_scale 0
 # Keep the Gradle exit code, but inspect XML even when a test fails.
-rm -rf app/build/outputs/androidTest-results/connected
+additional_output=app/build/outputs/connected_android_test_additional_output
+rm -rf app/build/outputs/androidTest-results/connected "$additional_output"
 set +e
-./gradlew --no-daemon --no-build-cache :app:connectedDebugAndroidTest 2>&1 | tee "$diagnostics/instrumentation-gradle.log"
+./gradlew --no-daemon --no-build-cache :app:connectedDebugAndroidTest \
+    -Pandroid.enableAdditionalTestOutput=true \
+    -Pandroid.testInstrumentationRunnerArguments.xurifyCaptureFixtures=true \
+    2>&1 | tee "$diagnostics/instrumentation-gradle.log"
 gradle_status=${PIPESTATUS[0]}
 set -e
 python3 scripts/verify-instrumentation.py | tee "$diagnostics/instrumentation-summary.txt"
 if [[ "$gradle_status" == 0 ]]; then
     for name in albums-list album-detail; do
-        "$adb" pull "/data/local/tmp/xurify-$name.png" "$diagnostics/$name.png"
-        test -s "$diagnostics/$name.png"
+        mapfile -d '' captures < <(find "$additional_output" -type f -name "$name.png" -print0)
+        if [[ ${#captures[@]} != 1 ]]; then
+            echo "::error::Expected exactly one AGP-collected $name.png"
+            exit 1
+        fi
+        cp "${captures[0]}" "$diagnostics/$name.png"
     done
+    python3 - "$diagnostics" <<'PY'
+import pathlib, struct, sys
+for name in ("albums-list", "album-detail"):
+    file = pathlib.Path(sys.argv[1]) / (name + ".png")
+    data = file.read_bytes()
+    if len(data) < 45 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or data[-8:-4] != b"IEND":
+        raise SystemExit(f"Invalid PNG: {name}")
+    width, height = struct.unpack(">II", data[16:24])
+    if not width or not height:
+        raise SystemExit(f"Empty PNG dimensions: {name}")
+    print(f"VERIFIED_PNG {name} {width}x{height} {len(data)} bytes")
+PY
 fi
 exit "$gradle_status"
