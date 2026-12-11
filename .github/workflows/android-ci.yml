@@ -60,6 +60,13 @@ jobs:
             echo
             echo 'ROOM_V3_SCHEMA_END'
           fi
+      - name: Preserve compiler-generated Room v3 schema
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: room-v3-compiler-schema
+          path: app/schemas/com.xurify.music.drive.DriveLibraryDb/3.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Execute complete instrumentation suite on emulator
         run: bash scripts/test-room-emulator.sh
       - name: Preserve emulator diagnostics and test XML
@@ -86,3 +93,9 @@ jobs:
           path: app/build/reports/security/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Require committed Room v3 compiler schema
+        run: |
+          schema=app/schemas/com.xurify.music.drive.DriveLibraryDb/3.json
+          git ls-files --error-unmatch "$schema"
+          git diff --exit-code -- "$schema"

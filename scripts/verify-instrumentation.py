@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 expected = {
     "com.xurify.music.drive.DriveDaoTest": {
-        "switchingAndDisconnectingNeverMixAccountPartitions"},
+        "switchingAndDisconnectingNeverMixAccountPartitions", "folderSnapshotsSurviveFailedScanAndRejectOldRootOrAccount"},
     "com.xurify.music.drive.LibraryPersistenceTest": {
         "migrationAndPersistentCollectionsRemainAccountScoped", "folderMigrationPreservesVersionTwoCollections"},
     "com.xurify.music.playback.OfflinePersistenceTest": {

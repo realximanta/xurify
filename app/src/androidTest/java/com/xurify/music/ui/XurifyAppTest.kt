@@ -1,5 +1,8 @@
 package com.xurify.music.ui
 
+import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -93,11 +96,30 @@ class XurifyAppTest {
                 DriveUiState(status = DriveStatus.Connected), null,
                 { tracks, _ -> queue = tracks.map { it.fileId } }, {}, null, {})
         } }
+        compose.onNodeWithText("সুৰ").assertIsDisplayed()
+        compose.onNodeWithText("संगीत").assertIsDisplayed()
+        captureFixture("albums-list")
         compose.onNodeWithText("সুৰ").performClick()
         compose.onNodeWithText("First fixture").assertIsDisplayed()
         compose.onNodeWithText("Other fixture").assertDoesNotExist()
+        captureFixture("album-detail")
         compose.onNodeWithText("Play all").performClick()
         compose.runOnIdle { assertEquals(listOf("1", "2"), queue) }
+    }
+
+    // Only the synthetic fixture screen is captured, on the CI emulator.
+    private fun captureFixture(name: String) {
+        if (android.os.Build.VERSION.SDK_INT < 35) return
+        compose.waitForIdle()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val bitmap = checkNotNull(automation.takeScreenshot())
+        try {
+            val pipes = automation.executeShellCommandRw("cat > /data/local/tmp/xurify-$name.png")
+            ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
+        } finally { bitmap.recycle() }
     }
 
     @Test

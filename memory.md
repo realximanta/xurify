@@ -100,3 +100,5 @@ The [maintainer advisory](https://github.com/google/guava/security/advisories/GH
 
 ## Folder-based Albums — 2026-12-11
 Owner-approved focused branch feat/folder-based-albums. Shared scanner carries immediate folder identity and parent path into Room v3 nullable track columns. Existing Albums navigation groups by account/folder ID, not embedded tags. Foreground sync invalidates previous periodic epoch before scan; both paths commit complete snapshots. Existing collections, offline storage and release gates unchanged. Added scanner, migration and queue fixtures; CI and genuine compiler schema, screenshots and physical acceptance pending. Direct checkout unavailable in this environment; changes made through GitHub API. Do not merge, sign or publish until separately approved.
+
+Folder album follow-up: add transactional failed-page/rename/move/removal/stale-root test, two synthetic emulator screenshot captures, and an explicit schema artifact and final tracked-schema gate. This first hosted run must supply the genuine v3 schema before the gate can pass. No screenshot or test success claimed before evidence is retrieved.

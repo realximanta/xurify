@@ -81,4 +81,10 @@ set +e
 gradle_status=${PIPESTATUS[0]}
 set -e
 python3 scripts/verify-instrumentation.py | tee "$diagnostics/instrumentation-summary.txt"
+if [[ "$gradle_status" == 0 ]]; then
+    for name in albums-list album-detail; do
+        "$adb" pull "/data/local/tmp/xurify-$name.png" "$diagnostics/$name.png"
+        test -s "$diagnostics/$name.png"
+    done
+fi
 exit "$gradle_status"

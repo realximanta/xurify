@@ -70,3 +70,5 @@ The [maintainer advisory](https://github.com/google/guava/security/advisories/GH
 
 ## Folder albums update
 Require scanner fixtures, v1→3 and v2→3 migration, account isolation and selected-folder queue instrumentation, fresh compiler-generated v3 schema, existing full Android CI and security audit. On both phones test root/nested folders, duplicate and Unicode names, rename/move/delete, interrupted sync, background refresh, offline cached albums and upgrade retention. No live credentials or private metadata in evidence. Hosted results and screenshots are pending.
+
+Folder album CI requires the new XML fixtures, synthetic albums-list.png and album-detail.png in diagnostics, and a compiler-generated schema artifact with a final tracked-schema comparison. First run may fail the final gate until the generated v3 schema is committed; this is intentional, not a bypass.
