@@ -22,8 +22,11 @@ class DriveScannerTest {
             ("sub" to null) to DrivePage(emptyList(), "next"),
             ("sub" to "next") to DrivePage(listOf(hindi, assamese, file("root", "loop", FOLDER_MIME)), null),
         ))
-        val result = DriveScanner(directory).scan("root")
+        val result = DriveScanner(directory).scan(DriveFolder("root", "Fixture root"))
         assertEquals(listOf("সুৰ", "संगीत"), result.map { fileTitle(it.name) })
+        assertEquals(listOf("root", "sub"), result.map { it.folderId })
+        assertEquals(listOf("Fixture root", "মোৰ সংগীত"), result.map { it.folderName })
+        assertEquals(listOf(null, "Fixture root"), result.map { it.folderParentPath })
         assertEquals(listOf("root" to null, "root" to "root-2", "sub" to null, "sub" to "next"), directory.calls)
     }
 
@@ -39,7 +42,7 @@ class DriveScannerTest {
             ("root" to null) to DrivePage(emptyList(), "again"),
             ("root" to "again") to DrivePage(emptyList(), "again"),
         ))
-        val error = runCatching { DriveScanner(repeated).scan("root") }.exceptionOrNull() as DriveFailure
+        val error = runCatching { DriveScanner(repeated).scan(DriveFolder("root", "Fixture root")) }.exceptionOrNull() as DriveFailure
         assertEquals(DriveIssue.InvalidResponse, error.issue)
     }
 
@@ -48,11 +51,11 @@ class DriveScannerTest {
         val failed = FakeDirectory(mapOf(("root" to null) to DrivePage(listOf(file("a", "a.mp3")), "missing")))
         assertEquals(
             DriveIssue.Offline,
-            (runCatching { DriveScanner(failed).scan("root") }.exceptionOrNull() as DriveFailure).issue,
+            (runCatching { DriveScanner(failed).scan(DriveFolder("root", "Fixture root")) }.exceptionOrNull() as DriveFailure).issue,
         )
         assertEquals(emptyList<DriveFile>(), DriveScanner(FakeDirectory(
             mapOf(("root" to null) to DrivePage(emptyList(), null)),
-        )).scan("root"))
+        )).scan(DriveFolder("root", "Fixture root")))
     }
 
     @Test

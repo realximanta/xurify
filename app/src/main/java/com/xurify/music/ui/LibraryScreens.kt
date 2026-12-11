@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Close
@@ -78,13 +79,21 @@ private fun LibraryBrowserContent(
     BackHandler(enabled = selected != null) { selected = null }
     val playlist = library.playlists.firstOrNull { it.id == selected }
     val groupPage = page == LibraryPage.Artists || page == LibraryPage.Albums
-    val grouping = remember(library.tracks, page) {
-        if (!groupPage) emptyMap() else library.tracks
-            .mapNotNull { track ->
-                (if (page == LibraryPage.Artists) track.artist else track.album)?.takeIf { it.isNotBlank() }?.let { it to track }
+    val albums = remember(library.accountKey, library.tracks) { folderAlbums(library.accountKey, library.tracks) }
+    val albumOrdinals = remember(albums) { duplicateAlbumOrdinals(albums) }
+    val grouping = remember(library.tracks, page, albums) {
+        when (page) {
+            LibraryPage.Albums -> albums.associate { it.folderId to it.tracks }
+            LibraryPage.Artists -> library.tracks.mapNotNull { track ->
+                track.artist?.takeIf { it.isNotBlank() }?.let { it to track }
             }.groupBy({ it.first }, { it.second }).toSortedMap(compareBy<String> { searchKey(it) }.thenBy { it })
+            else -> emptyMap()
+        }
     }
-    val trackList = remember(library.tracks, library.favourites, library.history, library.entries, selected, query, sort, filter, page) {
+    LaunchedEffect(page, grouping, selected) {
+        if (groupPage && selected != null && selected !in grouping) selected = null
+    }
+    val trackList = remember(library.tracks, library.favourites, library.history, library.entries, selected, query, sort, filter, page, grouping) {
         when (page) {
             LibraryPage.Playlists -> playlist?.let { library.playlistTracks(it.id) }.orEmpty()
             LibraryPage.History -> library.recent()
@@ -100,6 +109,7 @@ private fun LibraryBrowserContent(
     }
     val title = when {
         playlist != null -> playlist.name
+        page == LibraryPage.Albums && selected != null -> albums.firstOrNull { it.folderId == selected }?.name ?: stringResource(page.title)
         groupPage && selected != null -> selected.orEmpty()
         else -> stringResource(page.title)
     }
@@ -176,6 +186,31 @@ private fun LibraryBrowserContent(
                         }
                         IconButton(onClick = { edit?.invoke { remove(entry.accountKey, playlist.id, entry.fileId) } }, enabled = edit != null) {
                             Icon(Icons.Outlined.Close, stringResource(R.string.library_remove_track, label))
+                        }
+                    }
+                }
+            }
+            page == LibraryPage.Albums && selected == null -> {
+                if (library.tracks.any { it.folderId == null || it.folderName == null }) item {
+                    LibraryHint(stringResource(R.string.library_albums_sync))
+                    TextButton(onClick = onDrive) { Text(stringResource(R.string.my_google_drive)) }
+                } else if (albums.isEmpty()) item { LibraryHint(stringResource(page.empty)) }
+                items(albums, key = { it.folderId }) { album ->
+                    Surface(onClick = { selected = album.folderId }, shape = RoundedCornerShape(12.dp), color = XurifyColors.Tile) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Outlined.Album, null, tint = XurifyColors.Lime)
+                            Column(Modifier.weight(1f)) {
+                                Text(album.name)
+                                if (albums.count { it.name == album.name } > 1) {
+                                    Text(album.parentPath.orEmpty().ifBlank { stringResource(R.string.library_album_root) } +
+                                        (albumOrdinals[album.folderId]?.let {
+                                            " · " + stringResource(R.string.library_album_duplicate, it)
+                                        } ?: ""),
+                                        color = XurifyColors.Muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Text(album.tracks.size.toString(), color = XurifyColors.Muted)
                         }
                     }
                 }

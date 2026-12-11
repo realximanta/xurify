@@ -45,21 +45,28 @@ jobs:
         run: |
           bash scripts/test-release-version.sh
           ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Export Room v2 compiler schema
+      - name: Export Room v3 compiler schema
         run: |
           # KSP cache hits do not restore the external schema directory.
           ./gradlew --no-daemon --no-build-cache --rerun-tasks :app:kspDebugKotlin
-          schema=app/schemas/com.xurify.music.drive.DriveLibraryDb/2.json
+          schema=app/schemas/com.xurify.music.drive.DriveLibraryDb/3.json
           test -s "$schema"
           # Capture compiler output for review and commit; never synthesize schema JSON.
           if git ls-files --error-unmatch "$schema" >/dev/null 2>&1; then
             git diff --exit-code -- "$schema"
           else
-            echo 'ROOM_V2_SCHEMA_BEGIN'
+            echo 'ROOM_V3_SCHEMA_BEGIN'
             cat "$schema"
             echo
-            echo 'ROOM_V2_SCHEMA_END'
+            echo 'ROOM_V3_SCHEMA_END'
           fi
+      - name: Preserve compiler-generated Room v3 schema
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: room-v3-compiler-schema
+          path: app/schemas/com.xurify.music.drive.DriveLibraryDb/3.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Execute complete instrumentation suite on emulator
         run: bash scripts/test-room-emulator.sh
       - name: Preserve emulator diagnostics and test XML
@@ -86,3 +93,9 @@ jobs:
           path: app/build/reports/security/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Require committed Room v3 compiler schema
+        run: |
+          schema=app/schemas/com.xurify.music.drive.DriveLibraryDb/3.json
+          git ls-files --error-unmatch "$schema"
+          git diff --exit-code -- "$schema"

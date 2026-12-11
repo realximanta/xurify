@@ -12,6 +12,29 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+// The short cleanup must survive ViewModel cancellation. Read the committed account
+// again; never restore an uncommitted folder or a superseded account generation.
+internal suspend fun <T> withForegroundSyncSchedule(
+    accountKey: String,
+    stop: () -> Unit,
+    active: suspend () -> DriveAccount?,
+    canRestore: () -> Boolean,
+    schedule: (DriveAccount) -> Unit,
+    scan: suspend () -> T,
+): T {
+    try {
+        stop()
+        return scan()
+    } finally {
+        withContext(NonCancellable) {
+            val committed = active()
+            if (committed?.accountKey == accountKey && canRestore()) schedule(committed)
+        }
+    }
+}
 
 internal object AutoSync {
     private fun name(key: String) = "sync-" + playbackKey(key, "", null)
@@ -81,8 +104,8 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
             val tracks = DriveScanner(object : DriveDirectory {
                 override suspend fun page(parent: String, next: String?, foldersOnly: Boolean) =
                     request { api.page(it, parent, next, foldersOnly) }
-            }).scan(root).map { DriveTrack(key, it.id, fileTitle(it.name), it.mime, it.bytes, it.revision) }
-            if (tracks.isEmpty()) request { api.folder(it, root) }
+            }).scanTracks(key, folder)
+            if (request { api.folder(it, folder.id) } != folder) throw DriveFailure(DriveIssue.InvalidResponse)
             db.withTransaction {
                 verifyCurrent()
                 dao.replaceIfRoot(key, root, folder, tracks, System.currentTimeMillis())

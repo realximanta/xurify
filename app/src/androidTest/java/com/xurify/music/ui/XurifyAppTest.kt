@@ -1,5 +1,8 @@
 package com.xurify.music.ui
 
+import android.graphics.Bitmap
+import java.io.File
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -79,6 +82,47 @@ class XurifyAppTest {
             assertEquals(listOf("2", "1"), queue)
             assertEquals("2", chosen)
         }
+    }
+
+    @Test
+    fun folderAlbumPlaysOnlySelectedFolder() {
+        val first = DriveTrack("a", "1", "First fixture", "audio/mpeg", null, null,
+            album = "Unrelated tag", folderId = "a1", folderName = "সুৰ")
+        val second = first.copy(fileId = "2", title = "Second fixture")
+        val other = first.copy(fileId = "3", title = "Other fixture", folderId = "a2", folderName = "संगीत")
+        var queue = emptyList<String>()
+        compose.setContent { XurifyTheme {
+            LibraryBrowser(LibraryPage.Albums, LibrarySnapshot("a", listOf(first, second, other)),
+                DriveUiState(status = DriveStatus.Connected), null,
+                { tracks, _ -> queue = tracks.map { it.fileId } }, {}, null, {})
+        } }
+        compose.onNodeWithText("সুৰ").assertIsDisplayed()
+        compose.onNodeWithText("संगीत").assertIsDisplayed()
+        captureFixture("albums-list")
+        compose.onNodeWithText("সুৰ").performClick()
+        compose.onNodeWithText("First fixture").assertIsDisplayed()
+        compose.onNodeWithText("Other fixture").assertDoesNotExist()
+        captureFixture("album-detail")
+        compose.onNodeWithText("Play all").performClick()
+        compose.runOnIdle { assertEquals(listOf("1", "2"), queue) }
+    }
+
+    // Only the synthetic fixture screen is captured, on the CI emulator.
+    private fun captureFixture(name: String) {
+        val args = InstrumentationRegistry.getArguments()
+        if (args.getString("xurifyCaptureFixtures") != "true") return
+        // AGP/UTP provides an app-writable directory and collects it before APK cleanup.
+        val directory = File(checkNotNull(args.getString("additionalTestOutputDir")) {
+            "Missing AGP additionalTestOutputDir for required fixture capture"
+        })
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create fixture output directory" }
+        compose.waitForIdle()
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        val file = File(directory, "$name.png")
+        try {
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            check(file.length() > 0) { "Empty synthetic screenshot" }
+        } finally { bitmap.recycle() }
     }
 
     @Test

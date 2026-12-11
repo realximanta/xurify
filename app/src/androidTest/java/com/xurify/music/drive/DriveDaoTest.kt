@@ -14,6 +14,43 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DriveDaoTest {
     @Test
+    fun folderSnapshotsSurviveFailedScanAndRejectOldRootOrAccount() = runBlocking {
+        val storage = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(), DriveLibraryDb::class.java,
+        ).build()
+        try {
+            val dao = storage.drive()
+            val root = DriveFolder("root", "Root")
+            dao.activate(DriveIdentity("a", "a@example.test"))
+            val track = DriveTrack("a", "track", "Fixture song", "audio/mpeg", null, "r",
+                folderId = "f1", folderName = "Old")
+            dao.replace("a", root, listOf(track), 1L)
+            val scanner = DriveScanner(object : DriveDirectory {
+                override suspend fun page(parent: String, next: String?, foldersOnly: Boolean): DrivePage {
+                    if (next != null) throw DriveFailure(DriveIssue.Offline)
+                    return DrivePage(listOf(DriveFile("new", "New.mp3", "audio/mpeg", true, "r", null, false)), "next")
+                }
+            })
+            val failed = runCatching {
+                dao.replaceIfRoot("a", root.id, root, scanner.scanTracks("a", root), 2L)
+            }.exceptionOrNull()
+            assertEquals(DriveIssue.Offline, (failed as DriveFailure).issue)
+            assertEquals("Old", folderAlbums("a", dao.tracks("a")).single().name)
+            dao.replaceIfRoot("a", root.id, root, listOf(track.copy(folderName = "Renamed")), 3L)
+            assertEquals("Renamed", folderAlbums("a", dao.tracks("a")).single().name)
+            dao.replaceIfRoot("a", root.id, root, listOf(track.copy(folderId = "f2", folderName = "Moved")), 4L)
+            assertEquals("f2", folderAlbums("a", dao.tracks("a")).single().folderId)
+            val newRoot = DriveFolder("new-root", "New root")
+            dao.replaceIfRoot("a", root.id, newRoot, emptyList(), 5L)
+            assertTrue(folderAlbums("a", dao.tracks("a")).isEmpty())
+            assertTrue(runCatching { dao.replaceIfRoot("a", root.id, root, listOf(track), 6L) }.exceptionOrNull() is DriveFailure)
+            dao.removeAccount("a")
+            assertTrue(runCatching { dao.replaceIfRoot("a", newRoot.id, newRoot, listOf(track), 7L) }.exceptionOrNull() is DriveFailure)
+            assertTrue(dao.tracks("a").isEmpty())
+        } finally { storage.close() }
+    }
+
+    @Test
     fun switchingAndDisconnectingNeverMixAccountPartitions() = runBlocking {
         val storage = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(), DriveLibraryDb::class.java,

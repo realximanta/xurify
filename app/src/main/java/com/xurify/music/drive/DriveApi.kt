@@ -47,6 +47,9 @@ internal data class DriveFile(
     val revision: String?,
     val bytes: Long?,
     val trashed: Boolean,
+    val folderId: String? = null,
+    val folderName: String? = null,
+    val folderParentPath: String? = null,
 )
 
 internal data class DriveMediaRevision(val revision: String?, val bytes: Long?, val md5: String?)
@@ -224,20 +227,35 @@ internal class DriveScanner(private val drive: DriveDirectory) {
         return folders.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
-    suspend fun scan(root: String): List<DriveFile> {
+    private data class ScanFolder(val folder: DriveFolder, val parentPath: String?)
+
+    suspend fun scan(root: DriveFolder): List<DriveFile> {
         val tracks = linkedMapOf<String, DriveFile>()
-        val visited = mutableSetOf(root)
-        val pending = ArrayDeque(listOf(root))
+        val visited = mutableSetOf(root.id)
+        val pending = ArrayDeque(listOf(ScanFolder(root, null)))
         while (pending.isNotEmpty()) {
-            each(pending.removeFirst(), foldersOnly = false) {
+            val current = pending.removeFirst()
+            val path = listOfNotNull(current.parentPath, current.folder.name).joinToString(" / ")
+            each(current.folder.id, foldersOnly = false) {
                 if (!it.trashed) {
-                    if (it.mime == FOLDER_MIME && visited.add(it.id)) pending.addLast(it.id)
-                    else if (isAudio(it)) tracks[it.id] = it
+                    if (it.mime == FOLDER_MIME && visited.add(it.id)) {
+                        pending.addLast(ScanFolder(DriveFolder(it.id, it.name), path))
+                    } else if (isAudio(it) && it.id !in tracks) {
+                        tracks[it.id] = it.copy(folderId = current.folder.id,
+                            folderName = current.folder.name, folderParentPath = current.parentPath)
+                    }
                 }
             }
         }
+        currentCoroutineContext().ensureActive()
         return tracks.values.toList()
     }
+
+    suspend fun scanTracks(accountKey: String, root: DriveFolder): List<DriveTrack> =
+        scan(root).map {
+            DriveTrack(accountKey, it.id, fileTitle(it.name), it.mime, it.bytes, it.revision,
+                folderId = it.folderId, folderName = it.folderName, folderParentPath = it.folderParentPath)
+        }
 
     private suspend fun each(parent: String, foldersOnly: Boolean, action: (DriveFile) -> Unit) {
         var token: String? = null
