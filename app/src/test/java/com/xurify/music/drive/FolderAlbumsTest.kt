@@ -22,6 +22,19 @@ class FolderAlbumsTest {
     }
 
     @Test
+    fun duplicatePathsUseStableOrdinalsInsteadOfVisibleIds() {
+        val one = DriveTrack("a", "1", "One", "audio/mpeg", null, null,
+            folderId = "private-id-z", folderName = "Mix", folderParentPath = "Root")
+        val two = one.copy(fileId = "2", folderId = "private-id-a")
+        val three = one.copy(fileId = "3", folderId = "private-id-b", folderParentPath = "Other")
+        val albums = folderAlbums("a", listOf(one, two, three))
+        val expected = mapOf("private-id-a" to 1, "private-id-z" to 2)
+        assertEquals(expected, duplicateAlbumOrdinals(albums))
+        assertEquals(expected, duplicateAlbumOrdinals(albums.reversed()))
+        assertEquals(listOf("Mix", "Mix", "Mix"), albums.map { it.name })
+    }
+
+    @Test
     fun sharedScanUsesImmediateFolderAndOmitsEmptyFolders() = runBlocking {
         fun folder(id: String, name: String) = DriveFile(id, name, FOLDER_MIME, false, null, null, false)
         fun song(id: String) = DriveFile(id, "$id.mp3", "audio/mpeg", true, null, null, false)

@@ -95,6 +95,7 @@
     <string name="library_no_albums">No music folders with songs yet.</string>
     <string name="library_albums_sync">Sync Google Drive to show your music folders as albums. Existing songs remain playable.</string>
     <string name="library_album_root">Selected music folder</string>
+    <string name="library_album_duplicate">Folder %1$d</string>
     <string name="library_history">History</string>
     <string name="library_create_playlist">Create playlist</string>
     <string name="library_rename">Rename</string>

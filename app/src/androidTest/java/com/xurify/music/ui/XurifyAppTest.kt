@@ -2,6 +2,7 @@ package com.xurify.music.ui
 
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import java.io.File
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -111,15 +112,20 @@ class XurifyAppTest {
     private fun captureFixture(name: String) {
         if (android.os.Build.VERSION.SDK_INT < 35) return
         compose.waitForIdle()
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val context = instrumentation.targetContext
         val bitmap = checkNotNull(automation.takeScreenshot())
+        val file = File(context.filesDir, "xurify-$name.png")
+        val destination = "/data/local/tmp/xurify-$name.png"
         try {
-            val pipes = automation.executeShellCommandRw("cat > /data/local/tmp/xurify-$name.png")
-            ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use {
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-            }
-            ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use { it.readBytes() }
-        } finally { bitmap.recycle() }
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            check(file.length() > 0)
+            val command = "run-as ${context.packageName} cat files/${file.name} > $destination && test -s $destination && echo OK"
+            val output = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+                .bufferedReader().use { it.readText() }
+            check(output.trim() == "OK") { "Synthetic screenshot export failed" }
+        } finally { bitmap.recycle(); file.delete() }
     }
 
     @Test

@@ -80,6 +80,7 @@ private fun LibraryBrowserContent(
     val playlist = library.playlists.firstOrNull { it.id == selected }
     val groupPage = page == LibraryPage.Artists || page == LibraryPage.Albums
     val albums = remember(library.accountKey, library.tracks) { folderAlbums(library.accountKey, library.tracks) }
+    val albumOrdinals = remember(albums) { duplicateAlbumOrdinals(albums) }
     val grouping = remember(library.tracks, page, albums) {
         when (page) {
             LibraryPage.Albums -> albums.associate { it.folderId to it.tracks }
@@ -203,8 +204,9 @@ private fun LibraryBrowserContent(
                                 Text(album.name)
                                 if (albums.count { it.name == album.name } > 1) {
                                     Text(album.parentPath.orEmpty().ifBlank { stringResource(R.string.library_album_root) } +
-                                        if (albums.count { it.name == album.name && it.parentPath == album.parentPath } > 1)
-                                            " · " + album.folderId else "",
+                                        (albumOrdinals[album.folderId]?.let {
+                                            " · " + stringResource(R.string.library_album_duplicate, it)
+                                        } ?: ""),
                                         color = XurifyColors.Muted, style = MaterialTheme.typography.bodySmall)
                                 }
                             }

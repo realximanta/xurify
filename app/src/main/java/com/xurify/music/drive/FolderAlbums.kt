@@ -17,3 +17,10 @@ internal fun folderAlbums(accountKey: String?, tracks: List<DriveTrack>): List<F
             FolderAlbum(accountKey, id, requireNotNull(first.folderName), first.folderParentPath, rows)
         }.sortedWith(compareBy<FolderAlbum> { searchKey(it.name) }.thenBy { it.name }.thenBy { it.folderId })
 }
+
+/** Stable display-only ordinal for names whose parent paths are also identical. */
+internal fun duplicateAlbumOrdinals(albums: List<FolderAlbum>): Map<String, Int> =
+    albums.groupBy { it.name to it.parentPath }.values
+        .filter { it.size > 1 }
+        .flatMap { group -> group.sortedBy { it.folderId }.mapIndexed { index, album -> album.folderId to index + 1 } }
+        .toMap()

@@ -258,9 +258,16 @@ internal class DriveViewModel(
     private fun sync(root: String) {
         val account = state.value.account ?: return
         run(DriveWork.Syncing) {
-            // Invalidate older periodic work before taking a new snapshot, including same-root refreshes.
-            AutoSync.stop(context, account.accountKey)
-            try {
+            val generation = PlaybackBoundary.accountGeneration
+            withForegroundSyncSchedule(
+                accountKey = account.accountKey,
+                stop = { AutoSync.stop(context, account.accountKey) },
+                active = { dao.active() },
+                canRestore = { !PlaybackBoundary.accountBlocked &&
+                    generation == PlaybackBoundary.accountGeneration &&
+                    !AccountErasure.isPending(context, account.accountKey) },
+                schedule = { AutoSync.schedule(context, it) },
+            ) {
                 val verifiedRoot = usingToken(account) { api.folder(it, root) }
                 val tracks = scanner(account).scanTracks(account.accountKey, verifiedRoot)
                 val finalRoot = usingToken(account) { api.folder(it, verifiedRoot.id) }
@@ -272,12 +279,6 @@ internal class DriveViewModel(
                     dao.replaceIfRoot(account.accountKey, account.rootId, verifiedRoot, tracks, System.currentTimeMillis())
                 }
                 load(updated, DriveStatus.Connected)
-            } finally {
-                // Resume the opt-in schedule for the committed root, never an uncommitted selection.
-                currentCoroutineContext().ensureActive()
-                val current = dao.active()
-                if (current?.accountKey == account.accountKey && !AccountErasure.isPending(context, account.accountKey))
-                    AutoSync.schedule(context, current)
             }
         }
     }

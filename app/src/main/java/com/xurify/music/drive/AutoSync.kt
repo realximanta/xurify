@@ -12,6 +12,29 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+// The short cleanup must survive ViewModel cancellation. Read the committed account
+// again; never restore an uncommitted folder or a superseded account generation.
+internal suspend fun <T> withForegroundSyncSchedule(
+    accountKey: String,
+    stop: () -> Unit,
+    active: suspend () -> DriveAccount?,
+    canRestore: () -> Boolean,
+    schedule: (DriveAccount) -> Unit,
+    scan: suspend () -> T,
+): T {
+    try {
+        stop()
+        return scan()
+    } finally {
+        withContext(NonCancellable) {
+            val committed = active()
+            if (committed?.accountKey == accountKey && canRestore()) schedule(committed)
+        }
+    }
+}
 
 internal object AutoSync {
     private fun name(key: String) = "sync-" + playbackKey(key, "", null)
