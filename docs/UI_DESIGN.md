@@ -21,3 +21,5 @@ Use branding/logo.svg as master; XML resources in app/src/main/res. Exact rounde
  
 ## Acceptance
 Compare Home and Player screenshots at 360/393dp widths, default text scale, then at large font and smaller screen. Verify section order, title position, 2x2 tiles, row density, primary color, artwork square, control order and contrast. Document screenshots with synthetic content. Owner signs off on visual differences before v1.0.
+
+Albums reuse the existing collection list with lime album icon, exact folder name, track count and parent-path distinction for duplicate names. Album detail reuses song rows and Play all; missing migrated folder metadata prompts a Drive sync.

@@ -82,6 +82,25 @@ class XurifyAppTest {
     }
 
     @Test
+    fun folderAlbumPlaysOnlySelectedFolder() {
+        val first = DriveTrack("a", "1", "First fixture", "audio/mpeg", null, null,
+            album = "Unrelated tag", folderId = "a1", folderName = "সুৰ")
+        val second = first.copy(fileId = "2", title = "Second fixture")
+        val other = first.copy(fileId = "3", title = "Other fixture", folderId = "a2", folderName = "संगीत")
+        var queue = emptyList<String>()
+        compose.setContent { XurifyTheme {
+            LibraryBrowser(LibraryPage.Albums, LibrarySnapshot("a", listOf(first, second, other)),
+                DriveUiState(status = DriveStatus.Connected), null,
+                { tracks, _ -> queue = tracks.map { it.fileId } }, {}, null, {})
+        } }
+        compose.onNodeWithText("সুৰ").performClick()
+        compose.onNodeWithText("First fixture").assertIsDisplayed()
+        compose.onNodeWithText("Other fixture").assertDoesNotExist()
+        compose.onNodeWithText("Play all").performClick()
+        compose.runOnIdle { assertEquals(listOf("1", "2"), queue) }
+    }
+
+    @Test
     fun miniPlayerExpandsAndCollapsesWithoutSendingAnotherPlaybackAction() {
         val actions = mutableListOf<PlayerAction>()
         val player = PlayerState(

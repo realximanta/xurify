@@ -81,8 +81,8 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
             val tracks = DriveScanner(object : DriveDirectory {
                 override suspend fun page(parent: String, next: String?, foldersOnly: Boolean) =
                     request { api.page(it, parent, next, foldersOnly) }
-            }).scan(root).map { DriveTrack(key, it.id, fileTitle(it.name), it.mime, it.bytes, it.revision) }
-            if (tracks.isEmpty()) request { api.folder(it, root) }
+            }).scanTracks(key, folder)
+            if (request { api.folder(it, folder.id) } != folder) throw DriveFailure(DriveIssue.InvalidResponse)
             db.withTransaction {
                 verifyCurrent()
                 dao.replaceIfRoot(key, root, folder, tracks, System.currentTimeMillis())

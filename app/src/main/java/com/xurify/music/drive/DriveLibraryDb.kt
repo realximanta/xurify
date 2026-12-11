@@ -44,6 +44,9 @@ internal data class DriveTrack(
     val revision: String?,
     val artist: String? = null,
     val album: String? = null,
+    val folderId: String? = null,
+    val folderName: String? = null,
+    val folderParentPath: String? = null,
 )
 
 @Entity(
@@ -91,7 +94,7 @@ internal abstract class DriveDao {
     }
 
     @Transaction
-    open suspend fun replaceIfRoot(key: String, root: String, folder: DriveFolder,
+    open suspend fun replaceIfRoot(key: String, root: String?, folder: DriveFolder,
         tracks: List<DriveTrack>, timestamp: Long): DriveAccount {
         if (active()?.let { it.accountKey == key && it.rootId == root } != true)
             throw DriveFailure(DriveIssue.WrongAccount)
@@ -121,7 +124,7 @@ internal abstract class DriveDao {
 }
 
 @Database(entities = [DriveAccount::class, DriveTrack::class, ActiveDrive::class, LibraryPlaylist::class, PlaylistTrack::class,
-    LibraryFavourite::class, LibraryHistory::class], version = 2, exportSchema = true)
+    LibraryFavourite::class, LibraryHistory::class], version = 3, exportSchema = true)
 internal abstract class DriveLibraryDb : RoomDatabase() {
     abstract fun drive(): DriveDao
     abstract fun library(): LibraryDao
@@ -139,12 +142,20 @@ internal abstract class DriveLibraryDb : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE drive_tracks ADD COLUMN folderId TEXT")
+                db.execSQL("ALTER TABLE drive_tracks ADD COLUMN folderName TEXT")
+                db.execSQL("ALTER TABLE drive_tracks ADD COLUMN folderParentPath TEXT")
+            }
+        }
+
         @Volatile private var instance: DriveLibraryDb? = null
 
         fun open(context: Context): DriveLibraryDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, DriveLibraryDb::class.java, "xurify-drive.db",
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

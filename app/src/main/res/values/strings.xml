@@ -92,7 +92,9 @@
     <string name="library_artists">Artists</string>
     <string name="library_albums">Albums</string>
     <string name="library_no_artists">Artist tags will appear after tagged tracks play.</string>
-    <string name="library_no_albums">Album tags will appear after tagged tracks play.</string>
+    <string name="library_no_albums">No music folders with songs yet.</string>
+    <string name="library_albums_sync">Sync Google Drive to show your music folders as albums. Existing songs remain playable.</string>
+    <string name="library_album_root">Selected music folder</string>
     <string name="library_history">History</string>
     <string name="library_create_playlist">Create playlist</string>
     <string name="library_rename">Rename</string>

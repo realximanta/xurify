@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import androidx.room.withTransaction
 
 internal enum class DriveStatus { Disconnected, Cached, Connected, Reauthorize }
 internal enum class DriveWork { Loading, Picking, Authorizing, WaitingConsent, Browsing, Syncing, Disconnecting }
@@ -255,15 +258,27 @@ internal class DriveViewModel(
     private fun sync(root: String) {
         val account = state.value.account ?: return
         run(DriveWork.Syncing) {
-            val verifiedRoot = usingToken(account) { api.folder(it, root) }
-            val tracks = scanner(account).scan(verifiedRoot.id).map {
-                DriveTrack(account.accountKey, it.id, fileTitle(it.name), it.mime, it.bytes, it.revision)
+            // Invalidate older periodic work before taking a new snapshot, including same-root refreshes.
+            AutoSync.stop(context, account.accountKey)
+            try {
+                val verifiedRoot = usingToken(account) { api.folder(it, root) }
+                val tracks = scanner(account).scanTracks(account.accountKey, verifiedRoot)
+                val finalRoot = usingToken(account) { api.folder(it, verifiedRoot.id) }
+                if (finalRoot != verifiedRoot) throw DriveFailure(DriveIssue.InvalidResponse)
+                val updated = DriveLibraryDb.open(context).withTransaction {
+                    currentCoroutineContext().ensureActive()
+                    if (AccountErasure.isPending(context, account.accountKey))
+                        throw DriveFailure(DriveIssue.WrongAccount)
+                    dao.replaceIfRoot(account.accountKey, account.rootId, verifiedRoot, tracks, System.currentTimeMillis())
+                }
+                load(updated, DriveStatus.Connected)
+            } finally {
+                // Resume the opt-in schedule for the committed root, never an uncommitted selection.
+                currentCoroutineContext().ensureActive()
+                val current = dao.active()
+                if (current?.accountKey == account.accountKey && !AccountErasure.isPending(context, account.accountKey))
+                    AutoSync.schedule(context, current)
             }
-            if (tracks.isEmpty()) usingToken(account) { api.folder(it, verifiedRoot.id) }
-            // Replace only once every page has succeeded. A failed scan leaves the old snapshot intact.
-            val updated = dao.replace(account.accountKey, verifiedRoot, tracks, System.currentTimeMillis())
-            load(updated, DriveStatus.Connected)
-            AutoSync.schedule(context, updated)
         }
     }
 

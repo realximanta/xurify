@@ -16,3 +16,6 @@ P0 release foundation: native app, approved UI fidelity, real account selection 
 P1 before v1.0 acceptance: favourites, playlists, recent history, resume, local audio, offline download management, bounded cache, metadata/artwork, sleep timer, settings/account switch, manual update checker. Any deferral requires owner approval.
 Support Assamese and Devanagari Unicode in filenames, metadata, search and UI; no transliteration requirement. Support common MP3/AAC/M4A/FLAC/WAV/Ogg where Android/Media3 codec supports it. Unknown tags use filename without extension and unknown artist. Avoid guessing track language from filename.
 No commercial catalogue, public sharing, streaming proxy, recommendations server, social or telemetry. No automatic full-library audio download. Local playlists only; cloud sync is out of scope.
+
+## Folder-based Albums (owner-approved)
+Drive folder IDs within each account define albums; exact immediate folder names, including the selected root, are displayed without rewriting. Empty folders are excluded. Embedded album tags remain player/search metadata, not album membership. Resync after changes; existing songs remain playable before folder metadata is populated.

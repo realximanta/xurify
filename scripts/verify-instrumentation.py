@@ -9,7 +9,7 @@ expected = {
     "com.xurify.music.drive.DriveDaoTest": {
         "switchingAndDisconnectingNeverMixAccountPartitions"},
     "com.xurify.music.drive.LibraryPersistenceTest": {
-        "migrationAndPersistentCollectionsRemainAccountScoped"},
+        "migrationAndPersistentCollectionsRemainAccountScoped", "folderMigrationPreservesVersionTwoCollections"},
     "com.xurify.music.playback.OfflinePersistenceTest": {
         "atomicPublicationCancellationAndOfflineReadsAreAccountScoped",
         "cacheEvictsSpansWhenConfiguredLimitShrinks",
@@ -22,6 +22,7 @@ expected = {
         "disconnectedHomeOpensDriveInfoAndEmptyCollection",
         "tabNavigationRestoresSearchText",
         "playlistNavigationPlaysStoredQueueOrder",
+        "folderAlbumPlaysOnlySelectedFolder",
         "miniPlayerExpandsAndCollapsesWithoutSendingAnotherPlaybackAction"},
 }
 reports = sorted(Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"))
