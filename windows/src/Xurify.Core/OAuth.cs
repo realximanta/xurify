@@ -47,6 +47,7 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
             while(bytes.Count<16384 && await stream.ReadAsync(one.AsMemory(),token)==1) {
                 bytes.Add(one[0]); int n=bytes.Count; if(n>=4&&bytes[n-4]==13&&bytes[n-3]==10&&bytes[n-2]==13&&bytes[n-1]==10) break;
             }
+            try {
             var request=Encoding.ASCII.GetString(bytes.ToArray()).Split("\r\n")[0].Split(' ');
             if(request.Length!=3||request[0]!="GET"||!request[1].StartsWith("/callback?",StringComparison.Ordinal)) throw new InvalidDataException("Invalid OAuth callback.");
             var values=new Dictionary<string,string>();
@@ -54,8 +55,7 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
                 var part=pair.Split('=',2); if(part.Length==2&&!values.TryAdd(Uri.UnescapeDataString(part[0]),Uri.UnescapeDataString(part[1]))) throw new InvalidDataException("Duplicate callback parameter.");
             }
             bool valid=Pkce.ValidState(state,values.GetValueOrDefault("state"))&&!values.ContainsKey("error")&&values.TryGetValue("code",out var code)&&!string.IsNullOrWhiteSpace(code);
-            try {
-                if(!valid)throw new InvalidOperationException("Authorization rejected.");
+                if(!validthrow new InvalidOperationException("Authorization rejected.");
                 var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
                 var account=await Identify(result.Access,token);
                 if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");
