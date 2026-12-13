@@ -1,14 +1,26 @@
-param([switch]$AllowInitialLockGeneration)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 function Invoke-Dotnet { & dotnet @args; if ($LASTEXITCODE -ne 0) { throw "dotnet failed: $($args[0])" } }
-$projects = @(Get-ChildItem src,tests -Recurse -Filter *.csproj)
-$missing = @($projects | Where-Object { -not (Test-Path (Join-Path $_.DirectoryName 'packages.lock.json')) })
-if ($missing.Count -gt 0) {
-  if (-not $AllowInitialLockGeneration) { throw 'Tracked package lockfiles required.' }
-  Invoke-Dotnet restore Xurify.Windows.slnx -r win-x64 --use-lock-file '-p:SelfContained=true'
+foreach ($p in Get-ChildItem src,tests -Recurse -Filter *.csproj) {
+  $lock = Join-Path $p.DirectoryName packages.lock.json
+  if (-not (Test-Path $lock)) { throw "Required NuGet lock missing: $($p.Name)" }
+  git ls-files --error-unmatch -- $lock
+  if ($LASTEXITCODE -ne 0) { throw 'Lockfile is not tracked' }
 }
-Invoke-Dotnet restore Xurify.Windows.slnx -r win-x64 --locked-mode '-p:SelfContained=true'
-Invoke-Dotnet build Xurify.Windows.slnx -c Release --no-restore -r win-x64 '-p:SelfContained=true'
-Invoke-Dotnet test tests/Xurify.Tests/Xurify.Tests.csproj -c Release --no-build --no-restore -r win-x64 --logger 'trx;LogFileName=windows.trx'
-Invoke-Dotnet list Xurify.Windows.slnx package --no-restore --vulnerable --include-transitive --format json
+Invoke-Dotnet restore Xurify.Windows.slnx --locked-mode
+Invoke-Dotnet build Xurify.Windows.slnx -c Release --no-restore
+Invoke-Dotnet test tests/Xurify.Tests/Xurify.Tests.csproj -c Release --no-build --no-restore --logger 'trx;LogFileName=windows.trx'
+$report = & dotnet list Xurify.Windows.slnx package --no-restore --vulnerable --include-transitive --format json
+if ($LASTEXITCODE -ne 0) { throw 'Dependency advisory query failed' }
+$report | Write-Output
+$parsed = ($report -join "`n") | ConvertFrom-Json
+if (-not $parsed.projects) { throw 'Incomplete dependency audit' }
+foreach ($project in $parsed.projects) {
+  foreach ($framework in $project.frameworks) {
+    foreach ($package in @($framework.topLevelPackages) + @($framework.transitivePackages)) {
+      foreach ($v in $package.vulnerabilities) { if ($v.severity -in @('High','Critical')) { throw "Unacceptable dependency advisory: $($package.id)" } }
+    }
+  }
+}
+git diff --exit-code -- '**/packages.lock.json'
+if ($LASTEXITCODE -ne 0) { throw 'Lockfile drift' }

@@ -25,7 +25,7 @@ jobs:
           dotnet-version: '10.0.405'
       - name: Restore, compile, test and audit
         shell: pwsh
-        run: ./windows/scripts/verify.ps1 -AllowInitialLockGeneration
+        run: ./windows/scripts/verify.ps1
       - name: Record generated public dependency locks for retrieval
         if: always()
         shell: pwsh

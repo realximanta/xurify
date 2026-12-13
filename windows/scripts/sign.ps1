@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Version)
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
+& (Join-Path $PSScriptRoot 'restore-publish.ps1')
 if($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Invalid version'}
 $expected='EEE168C725A3FA6901B51B4BE4F14280679781CE'
 if($env:XURIFY_WINDOWS_CERT_THUMBPRINT -ne $expected){throw 'Publisher thumbprint configuration mismatch'}

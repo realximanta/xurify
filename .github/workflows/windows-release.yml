@@ -59,9 +59,7 @@ jobs:
           dotnet-version: '10.0.405'
       - shell: pwsh
         run: |
-          cd windows
-          dotnet restore Xurify.Windows.slnx -r win-x64 --locked-mode '-p:SelfContained=true'
-          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          ./windows/scripts/restore-publish.ps1
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --version=6.4.3 -y --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
