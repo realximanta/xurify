@@ -55,7 +55,7 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
                 var part=pair.Split('=',2); if(part.Length==2&&!values.TryAdd(Uri.UnescapeDataString(part[0]),Uri.UnescapeDataString(part[1]))) throw new InvalidDataException("Duplicate callback parameter.");
             }
             bool valid=Pkce.ValidState(state,values.GetValueOrDefault("state"))&&!values.ContainsKey("error")&&values.TryGetValue("code",out var code)&&!string.IsNullOrWhiteSpace(code);
-                if(!validthrow new InvalidOperationException("Authorization rejected.");
+                if(!valid)throw new InvalidOperationException("Authorization rejected.");
                 var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
                 var account=await Identify(result.Access,token);
                 if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");

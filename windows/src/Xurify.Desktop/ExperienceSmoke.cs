@@ -56,7 +56,7 @@ internal static class ExperienceSmoke{
             await Until(()=>ButtonFor(picker,"Use this folder").IsEnabled,"root folders");
             var list=Visuals(picker).OfType<ListBox>().Single();Require(list.Items.Count==1,"root folder listing");
             list.SelectedIndex=0;Click(ButtonFor(picker,"Open selected folder"));
-            await Until(()=>ButtonFor(picker,"Use this folder").IsEnabled&&list.Items.Count==1,"nested folder listing");
+            await Until(()=>ButtonFor(picker,"Use this folder").IsEnabled&&list.Items.Count==1&&list.Items[0] is Folder f&&f.Id=="fixture-album","nested folder listing");
             await Capture(picker,Path.Combine(output,"folder-selector.png"));Click(ButtonFor(picker,"Use this folder"));
             await Settled(vm);Require(vm.Screen=="all"&&vm.Rows.Count==3,"recursive sync");
             await Capture(window,Path.Combine(output,"all-songs.png"));
