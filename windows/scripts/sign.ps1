@@ -7,7 +7,8 @@ $expected='EEE168C725A3FA6901B51B4BE4F14280679781CE'
 if($env:XURIFY_WINDOWS_CERT_THUMBPRINT -ne $expected){throw 'Publisher thumbprint configuration mismatch'}
 if(-not (Test-Path packaging/publisher.cer)){throw 'Reviewed public publisher certificate required'}
 $public=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path packaging/publisher.cer).Path)
-if($public.Thumbprint -ne $expected){throw 'Public publisher certificate mismatch'}
+if($public.Thumbprint -ne $expected -or (Get-FileHash packaging/publisher.cer -Algorithm SHA256).Hash -ne '3EE94D642181419EADFAE0D97B0E7CDC4BE6678541E81211EE221280B10814C3'){throw 'Public publisher certificate mismatch'}
+if($public.NotAfter -lt (Get-Date) -or $public.NotBefore -gt (Get-Date)){throw 'Publisher certificate outside validity period'}
 if(-not $env:XURIFY_WINDOWS_OAUTH_CLIENT_ID -or -not $env:XURIFY_WINDOWS_OAUTH_CLIENT_SECRET -or -not $env:WINDOWS_PFX_BASE64 -or -not $env:WINDOWS_PFX_PASSWORD){throw 'Missing owner-approved signing or OAuth configuration'}
 $generated='src/Xurify.Desktop/oauth.generated.json'
 $pfx=Join-Path $env:RUNNER_TEMP ('xurify-'+[Guid]::NewGuid().ToString('N')+'.pfx')
@@ -29,6 +30,8 @@ try {
     Assert-Native
     $signature=Get-AuthenticodeSignature $path
     if(-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $expected){throw 'Authenticode signer mismatch'}
+    # Get-AuthenticodeSignature invokes Windows Authenticode verification, including PE digest.
+    # Explicitly reject HashMismatch, NotSigned, UnknownError and every status other than Valid/NotTrusted.
     if($signature.Status -eq 'NotTrusted'){
       $chain=[System.Security.Cryptography.X509Certificates.X509Chain]::new()
       try{

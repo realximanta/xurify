@@ -9,6 +9,17 @@ public record ReleaseManifest(string Tag,string Architecture,string FileName,lon
 public static class ReleaseSecurity
 {
     public const string PublisherThumbprint="EEE168C725A3FA6901B51B4BE4F14280679781CE";
+    public const string PublisherSha256="3EE94D642181419EADFAE0D97B0E7CDC4BE6678541E81211EE221280B10814C3";
+    public static void ValidatePublisher(X509Certificate2 cert, DateTimeOffset now){
+        if(cert.HasPrivateKey||!cert.Thumbprint.Equals(PublisherThumbprint,StringComparison.OrdinalIgnoreCase)||
+           !Convert.ToHexString(SHA256.HashData(cert.RawData)).Equals(PublisherSha256,StringComparison.Ordinal)||
+           cert.Subject!="CN=Xurify"||cert.Issuer!=cert.Subject||now.UtcDateTime<cert.NotBefore.ToUniversalTime()||now.UtcDateTime>cert.NotAfter.ToUniversalTime())
+            throw new CryptographicException("Publisher certificate identity or validity mismatch.");
+        using var rsa=cert.GetRSAPublicKey();
+        if(rsa is null||rsa.KeySize<3072||!cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().Any(x=>x.EnhancedKeyUsages.Cast<Oid>().Any(o=>o.Value=="1.3.6.1.5.5.7.3.3"))||
+           !cert.Extensions.OfType<X509KeyUsageExtension>().Any(x=>x.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature)))
+            throw new CryptographicException("Invalid publisher key or usage.");
+    }
     public const string Repo="https://github.com/realximanta/xurify/releases/download/";
     public static Version? VersionOf(string tag){
         var m=Regex.Match(tag,@"\Awindows-v(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\z");
@@ -29,7 +40,7 @@ public static class ReleaseSecurity
         }return releases.OrderByDescending(x=>x.Version).ToList();
     }
     public static ReleaseManifest VerifyManifest(byte[] bytes,byte[] signature,X509Certificate2 publisher,string tag){
-        if(!publisher.Thumbprint.Equals(PublisherThumbprint,StringComparison.OrdinalIgnoreCase))throw new CryptographicException("Publisher identity mismatch.");
+        ValidatePublisher(publisher,DateTimeOffset.UtcNow);
         return VerifyWithPinnedKey(bytes,signature,publisher,tag);
     }
     public static ReleaseManifest VerifyWithPinnedKey(byte[] bytes,byte[] signature,X509Certificate2 publisher,string tag){
@@ -60,6 +71,7 @@ public sealed class ReleaseClient:IDisposable
         }throw new IOException("Too many asset redirects.");
     }
     async Task<byte[]> Bytes(Uri url,bool asset,int limit,CancellationToken ct){
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));ct=deadline.Token;
         using var r=await Open(url,asset,ct);using var s=await r.Content.ReadAsStreamAsync(ct);using var m=new MemoryStream();byte[] buf=new byte[8192];int n;while((n=await s.ReadAsync(buf,ct))>0){if(m.Length+n>limit)throw new IOException("Response limit exceeded.");m.Write(buf,0,n);}return m.ToArray();
     }
     public async Task<IReadOnlyList<WindowsRelease>> List(CancellationToken ct){
@@ -75,6 +87,7 @@ public sealed class ReleaseClient:IDisposable
         var m=ReleaseSecurity.VerifyManifest(bytes,sig,publisher,r.Tag);if(m.Size!=r.Size)throw new IOException("Release asset size mismatch.");return m;
     }
     public async Task Download(WindowsRelease r,ReleaseManifest m,string path,IProgress<double> progress,CancellationToken ct){
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromMinutes(20));ct=deadline.Token;
         using var response=await Open(Asset(r.Tag,r.Setup),true,ct);using var source=await response.Content.ReadAsStreamAsync(ct);
         using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true)){
             byte[] bytes=new byte[65536];long total=0;int n;while((n=await source.ReadAsync(bytes,ct))>0){total+=n;if(total>m.Size)throw new IOException("Installer exceeds signed size.");await file.WriteAsync(bytes.AsMemory(0,n),ct);progress.Report((double)total/m.Size);}await file.FlushAsync(ct);
