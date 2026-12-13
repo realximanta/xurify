@@ -8,9 +8,12 @@ using Xurify.Core;
 namespace Xurify.Desktop;
 public partial class MainWindow:Window
 {
-    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed;
+    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed,seeking,updatingSeek;
     public MainWindow(PlayerViewModel vm,bool smoke=false){
         InitializeComponent();this.vm=vm;this.smoke=smoke;DataContext=vm;
+        SourceInitialized+=(_,_)=>ApplyNativeCaption();
+        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(PlayerViewModel.Screen)&&SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));if(e.PropertyName==nameof(PlayerViewModel.Position)&&!seeking){updatingSeek=true;try{SeekSlider.Value=vm.Position;}finally{updatingSeek=false;}}};SeekSlider.Value=vm.Position;
+        if(!smoke)Loaded+=(_,_)=>{if(vm.Connected&&!vm.HasRoot)vm.BrowseCommand.Execute(null);};
         if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source){source.AddHook(WindowMessage);try{systemMedia=new SystemMedia(source.Handle,vm,Dispatcher);}catch(System.Runtime.InteropServices.COMException){vm.Status="System media session unavailable; player controls remain usable.";}}};CreateTray();}
         StateChanged+=(_,_)=>{if(!smoke&&WindowState==WindowState.Minimized&&vm.MinimizeToTray)Hide();};
         Closing+=CloseAsync;Closed+=(_,_)=>{try{systemMedia?.Dispose();}catch(System.Runtime.InteropServices.COMException){}tray?.Dispose();vm.Dispose();};
@@ -29,18 +32,33 @@ public partial class MainWindow:Window
         menu.Items.Add("Play / pause",null,(_,_)=>Dispatcher.Invoke(()=>vm.ToggleCommand.Execute(null)));
         menu.Items.Add("Next",null,(_,_)=>Dispatcher.Invoke(()=>vm.NextCommand.Execute(null)));
         menu.Items.Add("Exit",null,(_,_)=>Dispatcher.Invoke(Close));
-        tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Xurify",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(ShowFromTray);
+        tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? throw new InvalidOperationException("Xurify application icon missing."),Text="Xurify",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(ShowFromTray);
     }
     void ShowFromTray(){Show();WindowState=WindowState.Normal;Activate();}
     async void CloseAsync(object? sender,CancelEventArgs e){if(closed||smoke)return;e.Cancel=true;if(closing)return;closing=true;try{SaveBounds();await vm.ShutdownAsync();}catch{MessageBox.Show("Some local state could not be saved. Existing data has not intentionally been removed.","Xurify");}finally{closed=true;Close();}}
     IntPtr WindowMessage(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled){
         if(msg==0x0319){int command=(int)((lParam.ToInt64()>>16)&0x0fff);switch(command){case 11:vm.NextCommand.Execute(null);break;case 12:vm.PreviousCommand.Execute(null);break;case 14:vm.ToggleCommand.Execute(null);break;default:return IntPtr.Zero;}handled=true;return new IntPtr(1);}return IntPtr.Zero;
     }
-    void MinimizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState.Minimized;
-    void MaximizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
-    void CloseWindow(object sender,RoutedEventArgs e)=>Close();
-    void OpenRow(object sender,MouseButtonEventArgs e){if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
-    void SeekMouse(object sender,MouseButtonEventArgs e)=>vm.Seek(((Slider)sender).Value);
-    void SeekKey(object sender,KeyEventArgs e)=>vm.Seek(((Slider)sender).Value);
-    void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)vm.ImportPaths(files);}
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    void ApplyNativeCaption(){if(SystemParameters.HighContrast)return;int dark=1;var handle=new WindowInteropHelper(this).Handle;if(DwmSetWindowAttribute(handle,20,ref dark,4)!=0)_=DwmSetWindowAttribute(handle,19,ref dark,4);}
+    void PlayerKeyboard(object sender,KeyEventArgs e){if(Keyboard.Modifiers!=ModifierKeys.Control)return;switch(e.Key){case Key.Space:vm.ToggleCommand.Execute(null);break;case Key.F:vm.NavigateCommand.Execute("search");break;case Key.H:vm.NavigateCommand.Execute("home");break;default:return;}e.Handled=true;}
+    void OpenRow(object sender,MouseButtonEventArgs e){if(e.OriginalSource is DependencyObject d&&FindAncestor<Button>(d) is not null)return;if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
+    static T? FindAncestor<T>(DependencyObject? obj) where T:DependencyObject{while(obj is not null){if(obj is T t)return t;obj=obj is System.Windows.Media.Visual?System.Windows.Media.VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj);}return null;}
+    void OpenRowKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;vm.OpenCommand.Execute(null);}}
+    void CardOpen(object sender,RoutedEventArgs e){if(sender is FrameworkElement element&&element.DataContext is Row row){if(vm.Screen=="home")vm.OpenHomeCollection(row);else{vm.Selected=row;vm.OpenCommand.Execute(null);}}}
+    void RowMenu(object sender,RoutedEventArgs e){
+        if(sender is not Button button||button.DataContext is not Row row)return;
+        vm.Selected=row;var menu=new ContextMenu{Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30,30,30)),Foreground=System.Windows.Media.Brushes.White,PlacementTarget=button};
+        void Add(string text,System.Windows.Input.ICommand command,string? parameter=null){menu.Items.Add(new MenuItem{Header=text,Command=command,CommandParameter=parameter,Foreground=System.Windows.Media.Brushes.White});}
+        if(row.Track is not null){Add("Play",vm.PlayCommand);Add("Add to queue",vm.AddQueueCommand);Add("Toggle favourite",vm.FavouriteCommand);Add("Add to playlist",vm.AddPlaylistCommand);if(row.Track.LocalPath is null){Add("Download",vm.DownloadCommand);Add("Remove download",vm.RemoveDownloadCommand);}if(vm.Screen=="queue"){Add("Move up",vm.MoveQueueCommand,"up");Add("Move down",vm.MoveQueueCommand,"down");Add("Remove from queue",vm.RemoveQueueCommand);}if(vm.Screen=="playlist"){Add("Move up",vm.MovePlaylistCommand,"up");Add("Move down",vm.MovePlaylistCommand,"down");Add("Remove from playlist",vm.RemovePlaylistTrackCommand);}}
+        else{Add("Open",vm.OpenCommand);if(row.Playlist is not null){Add("Rename",vm.RenamePlaylistCommand);Add("Delete",vm.DeletePlaylistCommand);}}
+        menu.IsOpen=true;
+    }
+    void OpenDiagnostics(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(vm.DataDirectory){UseShellExecute=true});
+    void OpenWebsite(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://xurify.ximanta.xyz/"){UseShellExecute=true});
+    void SeekStart(object sender,MouseButtonEventArgs e)=>seeking=true;
+    void SeekMouse(object sender,MouseButtonEventArgs e){seeking=false;vm.Seek(((Slider)sender).Value);}
+    void SeekCaptureLost(object sender,MouseEventArgs e){if(seeking&&Mouse.LeftButton==MouseButtonState.Released){seeking=false;vm.Seek(((Slider)sender).Value);}}
+    void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(vm is null||seeking||updatingSeek||!vm.HasPlayback||Math.Abs(e.NewValue-vm.Position)<.002)return;vm.Seek(e.NewValue);}
+    async void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)await vm.ImportPathsAsync(files);}
 }

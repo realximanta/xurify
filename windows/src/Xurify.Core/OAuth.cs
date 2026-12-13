@@ -20,12 +20,12 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
 {
     public const string Scope="https://www.googleapis.com/auth/drive.readonly";
     readonly OAuthConfig config; readonly string grantPath; readonly SemaphoreSlim gate=new(1,1);
-    readonly HttpClient http;
+    readonly HttpClient http;readonly Action<string> openBrowser;
     string? access; DateTimeOffset expiry; SavedGrant? grant;
     public Account? Current=>grant?.Account;
-    public OAuth(OAuthConfig config,string data,HttpMessageHandler? handler=null)
+    public OAuth(OAuthConfig config,string data,HttpMessageHandler? handler=null,Action<string>? openBrowser=null)
     {
-        this.config=config;http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)}; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
+        this.config=config;this.openBrowser=openBrowser??(url=>{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});});http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)}; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
         if(File.Exists(grantPath)) try { grant=JsonSerializer.Deserialize<SavedGrant>(ProtectedData.Unprotect(File.ReadAllBytes(grantPath),null,DataProtectionScope.CurrentUser)); } catch(CryptographicException){} catch(JsonException){}
     }
     static string Query(IEnumerable<KeyValuePair<string,string>> pairs)=>string.Join("&",pairs.Select(x=>Uri.EscapeDataString(x.Key)+"="+Uri.EscapeDataString(x.Value)));
@@ -40,13 +40,14 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
             var redirect="http://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port+"/callback";
             var url="https://accounts.google.com/o/oauth2/v2/auth?"+Query(new Dictionary<string,string>{
                 ["client_id"]=config.ClientId,["redirect_uri"]=redirect,["response_type"]="code",["scope"]=Scope,["access_type"]="offline",["prompt"]="consent select_account",["state"]=state,["code_challenge"]=Pkce.Challenge(verifier),["code_challenge_method"]="S256"});
-            Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+            openBrowser(url);
             using var connection=await listener.AcceptTcpClientAsync(token);
             using var stream=connection.GetStream();
             var bytes=new List<byte>(); byte[] one=new byte[1];
             while(bytes.Count<16384 && await stream.ReadAsync(one.AsMemory(),token)==1) {
                 bytes.Add(one[0]); int n=bytes.Count; if(n>=4&&bytes[n-4]==13&&bytes[n-3]==10&&bytes[n-2]==13&&bytes[n-1]==10) break;
             }
+            try {
             var request=Encoding.ASCII.GetString(bytes.ToArray()).Split("\r\n")[0].Split(' ');
             if(request.Length!=3||request[0]!="GET"||!request[1].StartsWith("/callback?",StringComparison.Ordinal)) throw new InvalidDataException("Invalid OAuth callback.");
             var values=new Dictionary<string,string>();
@@ -54,16 +55,25 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
                 var part=pair.Split('=',2); if(part.Length==2&&!values.TryAdd(Uri.UnescapeDataString(part[0]),Uri.UnescapeDataString(part[1]))) throw new InvalidDataException("Duplicate callback parameter.");
             }
             bool valid=Pkce.ValidState(state,values.GetValueOrDefault("state"))&&!values.ContainsKey("error")&&values.TryGetValue("code",out var code)&&!string.IsNullOrWhiteSpace(code);
-            var reply=valid?"Authorization received. Return to Xurify.":"Authorization cancelled or rejected.";
-            await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 "+(valid?"200 OK":"400 Bad Request")+"\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+Encoding.UTF8.GetByteCount(reply)+"\r\n\r\n"+reply),token);
-            if(!valid) throw new InvalidOperationException("Authorization rejected.");
-            var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
-            var account=await Identify(result.Access,token);
-            if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");
-            var next=new SavedGrant(result.Refresh,account);
-            Save(next); grant=next; access=result.Access; expiry=DateTimeOffset.UtcNow.AddSeconds(result.Seconds-60);
-            return account;
+                if(!valid)throw new InvalidOperationException("Authorization rejected.");
+                var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
+                var account=await Identify(result.Access,token);
+                if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");
+                var next=new SavedGrant(result.Refresh,account);
+                Save(next); grant=next; access=result.Access; expiry=DateTimeOffset.UtcNow.AddSeconds(result.Seconds-60);
+                await Reply(stream,true);
+                return account;
+            }catch{await Reply(stream,false);throw;}
         } finally { gate.Release(); }
+    }
+    static async Task Reply(NetworkStream stream,bool success){
+        // Fixed content only; no callback parameters, identity or credentials in the browser response.
+        string title=success?"You're connected.":"Connection not completed.";
+        string detail=success?"Your Google account has been verified and saved securely. Return to Xurify to choose your music folder.":"Authorization was cancelled or could not be completed. Return to Xurify and try again.";
+        string bars=string.Concat(new[]{20,38,58,78,58,38,20}.Select(h=>$"<i style='height:{h}px'></i>"));
+        string html=$"<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Xurify authorization</title><style>body{{margin:0;background:#080808;color:#f4f4f4;font:16px system-ui;display:grid;place-items:center;min-height:100vh}}main{{max-width:480px;padding:40px}}.mark{{display:flex;align-items:center;gap:6px;height:90px}}i{{width:7px;border-radius:4px;background:#a3e635}}h1{{font-size:38px}}p{{color:#bdbdbd;line-height:1.6}}small{{color:#a3e635;letter-spacing:3px}}</style><main><div class='mark'>{bars}</div><small>XURIFY / GOOGLE DRIVE</small><h1>{title}</h1><p>{detail}</p><p>You may close this tab.</p></main></html>";
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try{await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 "+(success?"200 OK":"400 Bad Request")+"\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\nContent-Length: "+Encoding.UTF8.GetByteCount(html)+"\r\n\r\n"+html),deadline.Token);}catch(IOException){}catch(OperationCanceledException){}
     }
     void Save(SavedGrant value)
     {

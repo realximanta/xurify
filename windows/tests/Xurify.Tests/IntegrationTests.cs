@@ -46,6 +46,44 @@ public sealed class IntegrationTests:IDisposable
         Assert.Equal(new byte[]{20,21,22},await drive.VerifiedRange("account",track,20,3,default));Assert.Equal(1,tokens.Refreshes);changed=true;
         await Assert.ThrowsAsync<IOException>(()=>drive.VerifiedRange("account",track,23,3,default));
     }
+    [Theory]
+    [InlineData(true,false)]
+    [InlineData(false,false)]
+    [InlineData(true,true)]
+    public async Task LoopbackAuthorizationPageMatchesCommittedGrant(bool validState,bool tokenFailure){
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var browser=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false});
+        Task<HttpResponseMessage>? callback=null;string? challenge=null;int exchanges=0;
+        string grantPath=Path.Combine(dir,"grant.dpapi");
+        var old=new SavedGrant("old-fixture-refresh",new Account(Identity.Hash("old-permission"),"old@example.invalid"));
+        File.WriteAllBytes(grantPath,ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(old),null,DataProtectionScope.CurrentUser));
+        var original=File.ReadAllBytes(grantPath);
+        using var auth=new OAuth(new("loopback-fixture","fixture-secret"),dir,new Handler(async (req,ct)=>{
+            if(req.RequestUri!.Host=="oauth2.googleapis.com"){
+                exchanges++;var form=await req.Content!.ReadAsStringAsync(ct);
+                var pairs=form.Split('&').Select(x=>x.Split('=',2)).ToDictionary(x=>x[0],x=>Uri.UnescapeDataString(x[1]));
+                Assert.Equal(challenge,Pkce.Challenge(pairs["code_verifier"]));Assert.Equal("fixture-code",pairs["code"]);
+                if(tokenFailure)return new HttpResponseMessage(HttpStatusCode.BadRequest);
+                return Json("{\"access_token\":\"new-fixture-access\",\"refresh_token\":\"new-fixture-refresh\",\"expires_in\":3600,\"scope\":\"https://www.googleapis.com/auth/drive.readonly\"}");
+            }
+            Assert.Equal("new-fixture-access",req.Headers.Authorization!.Parameter);
+            Assert.Equal(original,File.ReadAllBytes(grantPath)); // not committed until identity succeeds
+            return Json("{\"user\":{\"permissionId\":\"new-permission\",\"emailAddress\":\"new@example.invalid\"}}");
+        }),url=>{
+            var uri=new Uri(url);var query=uri.Query.TrimStart('?').Split('&').Select(x=>x.Split('=',2)).ToDictionary(x=>x[0],x=>Uri.UnescapeDataString(x[1]));
+            Assert.Equal("S256",query["code_challenge_method"]);Assert.Equal(OAuth.Scope,query["scope"]);challenge=query["code_challenge"];
+            callback=browser.GetAsync(query["redirect_uri"]+"?code=fixture-code&state="+Uri.EscapeDataString(validState?query["state"]:"wrong"),timeout.Token);
+        });
+        bool success=validState&&!tokenFailure;
+        if(success){var account=await auth.ConnectAsync(timeout.Token);Assert.Equal(Identity.Hash("new-permission"),account.Key);}
+        else await Assert.ThrowsAsync<InvalidOperationException>(()=>auth.ConnectAsync(timeout.Token));
+        using var reply=await callback!;var html=await reply.Content.ReadAsStringAsync(timeout.Token);
+        Assert.Equal(success?HttpStatusCode.OK:HttpStatusCode.BadRequest,reply.StatusCode);
+        Assert.Contains(success?"You're connected.":"Connection not completed.",html);Assert.DoesNotContain("fixture-code",html);Assert.DoesNotContain("fixture-secret",html);Assert.DoesNotContain("new-fixture-access",html);Assert.DoesNotContain("new-fixture-refresh",html);
+        Assert.Equal(validState?1:0,exchanges);
+        if(success){var saved=JsonSerializer.Deserialize<SavedGrant>(ProtectedData.Unprotect(File.ReadAllBytes(grantPath),null,DataProtectionScope.CurrentUser))!;Assert.Equal(auth.Current,saved.Account);Assert.Equal("new-fixture-refresh",saved.RefreshToken);await Assert.ThrowsAsync<InvalidOperationException>(()=>auth.TokenAsync(old.Account.Key,timeout.Token));}
+        else{Assert.Equal(old.Account,auth.Current);Assert.Equal(original,File.ReadAllBytes(grantPath));}
+    }
     [Fact] public async Task DpapiRefreshBindsVerifiedAccount(){
         var grant=new SavedGrant("synthetic-refresh",new Account(Identity.Hash("permission"),"synthetic@example.invalid"));
         File.WriteAllBytes(Path.Combine(dir,"grant.dpapi"),ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(grant),null,DataProtectionScope.CurrentUser));int exchanges=0;

@@ -1,5 +1,5 @@
 # Windows implementation status — 2026-12-13
-PR #13 remains draft. No merge, signing with production key, release/tag, website deployment or Cloud changes.
+Owner physically installed the signed internal Windows build and rejected its utility-style UI. This branch is the requested experience overhaul; no new signing, release/tag, website deployment or Cloud changes.
 
 ## Verified hosted history
 - 49089367786: genuine locks generated; NETSDK1134 solution RID build failure.
@@ -17,3 +17,15 @@ Owner-provided public CER committed at da5a5f5. Independently matched exact SHA-
 
 ## Remaining limitations
 Format support depends on actual decoder results and installed Windows media components; only declared results should be reported. Some compressed containers may require bounded full-file fallback; Ogg/FLAC/AAC cannot be promised without evidence. No real OAuth/account data on CI. Background sync only while app runs; device-local state only. Local music references originals, rather than copying files. No forensic erasure guarantee. Physical SMTC/tray/DPI, Google refresh/revocation, offline data integrity under real interruption, and signed production package acceptance remain. Verify all exact-head automated results before marking ready. See ARCHITECTURE.md, TESTING.md and RELEASE.md.
+
+## Experience overhaul (pending exact-head CI)
+- Rebuilt native shell, contextual actions, distinct navigation, standard Windows captions and responsive playback bar.
+- Automatic first-time folder chooser after verified OAuth, breadcrumb navigation, recursive progress, accurate callback page after DPAPI storage, sanitized stage/error diagnostics.
+- Official waveform ICO in 16/24/32/48/64/128/256, executable and tray resources and Inno imagery.
+- Running-app smoke uses isolated synthetic DPAPI and Drive HTTP fixtures, actual folder dialog and recursive scan, real NAudio decoders, playback controls and offline/local playback. WaveOutEvent is used if available; otherwise a sample-consuming explicitly identified test output is used. No claim of physical speakers or real Google authorization in CI.
+- Capture requirements: onboarding, connected, folder selector, all songs, albums, playlist, active playback, home, settings, installer, maximized and compact. Native direct wizard capture is attempted and recorded if unavailable. Exact results and visual review are required before merge.
+- Physical owner acceptance still required: live OAuth and account switching, real Drive network/refresh, audio device and audible output, taskbar top/bottom, DPI and signed installer. No production build approval requested.
+
+Confirmed playback defect in original source: NAudio WaveOutEvent.Volume was assigned before device Init; the setter calls waveOutSetVolume with an unopened handle. Corrected using PcmOutput software gain and Init on normalized PCM. Real hardware audio remains an owner acceptance gate.
+
+Actual Windows run 49146858972 (3862a4f): compile/test/audit and disposable published executable signing passed; running WPF produced 11 requested app screenshots plus installer/desktop and experience JSON. Smoke wrapper failed afterward because .NET ReadAllBytes resolved a relative PNG path against the repository root, so direct wizard and install regression did not run. Inspected actual captures: contrast on lime buttons, white scrollbars/sliders, connected-home differentiation and playlist count corrected; offline assertion strengthened after detecting that selection reset could let previous playback continue. Exact new head must pass again.
