@@ -86,11 +86,26 @@ public sealed class IntegrationTests:IDisposable
     [Fact] public void AuthenticodeFixture(){
         var signed=Environment.GetEnvironmentVariable("XURIFY_TEST_SIGNED")??throw new InvalidOperationException("Disposable Authenticode fixture missing.");
         using var cert=X509CertificateLoader.LoadCertificateFromFile(Environment.GetEnvironmentVariable("XURIFY_TEST_CERT")!);
-        Authenticode.VerifyFixture(signed,cert);
+        var diagnostic=new List<string>();Authenticode.VerifyFixture(signed,cert,message=>{diagnostic.Add(message);Console.WriteLine(message);});
+        Assert.Contains(diagnostic,x=>x.StartsWith("WinVerifyTrust HRESULT=0x"));Assert.Contains(diagnostic,x=>x.StartsWith("RFC3161 SHA256 timestamp="));
         var altered=Path.Combine(dir,"modified.exe");var bytes=File.ReadAllBytes(signed);
         int pe=BitConverter.ToInt32(bytes,0x3c);int optionalSize=BitConverter.ToUInt16(bytes,pe+20);int section=pe+24+optionalSize;int data=BitConverter.ToInt32(bytes,section+20);Assert.InRange(data,512,bytes.Length-512);bytes[data+16]^=1;File.WriteAllBytes(altered,bytes);
         Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(altered,cert));
         using var rsa=RSA.Create(2048);var request=new CertificateRequest("CN=Wrong",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);using var wrong=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddDays(1));Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(signed,wrong));
+    }
+    [Fact] public void AuthenticodeFixtureRejectsMissingTimestamp(){
+        using var cert=X509CertificateLoader.LoadCertificateFromFile(Environment.GetEnvironmentVariable("XURIFY_TEST_CERT")!);
+        var path=Environment.GetEnvironmentVariable("XURIFY_TEST_UNTIMESTAMPED")??throw new InvalidOperationException("Missing unsigned-timestamp fixture.");
+        Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(path,cert));
+    }
+    [Fact] public void AuthenticodeFixtureRejectsModifiedTimestamp(){
+        using var cert=X509CertificateLoader.LoadCertificateFromFile(Environment.GetEnvironmentVariable("XURIFY_TEST_CERT")!);
+        var bytes=File.ReadAllBytes(Environment.GetEnvironmentVariable("XURIFY_TEST_SIGNED")!);
+        // Microsoft RFC3161 attribute OID, in the unsigned PKCS#7 attributes (outside PE image digest).
+        byte[] oid=[0x06,0x0a,0x2b,0x06,0x01,0x04,0x01,0x82,0x37,0x03,0x03,0x01];
+        int offset=bytes.AsSpan().LastIndexOf(oid);Assert.True(offset>=0,"Timestamp attribute not found.");
+        bytes[offset+oid.Length-1]=0x02;var path=Path.Combine(dir,"timestamp-removed.exe");File.WriteAllBytes(path,bytes);
+        Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(path,cert));
     }
     public void Dispose(){Directory.Delete(dir,true);}
 }
