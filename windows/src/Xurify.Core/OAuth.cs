@@ -20,12 +20,12 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
 {
     public const string Scope="https://www.googleapis.com/auth/drive.readonly";
     readonly OAuthConfig config; readonly string grantPath; readonly SemaphoreSlim gate=new(1,1);
-    readonly HttpClient http;
+    readonly HttpClient http;readonly Action<string> openBrowser;
     string? access; DateTimeOffset expiry; SavedGrant? grant;
     public Account? Current=>grant?.Account;
-    public OAuth(OAuthConfig config,string data,HttpMessageHandler? handler=null)
+    public OAuth(OAuthConfig config,string data,HttpMessageHandler? handler=null,Action<string>? openBrowser=null)
     {
-        this.config=config;http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)}; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
+        this.config=config;this.openBrowser=openBrowser??(url=>{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});});http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)}; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
         if(File.Exists(grantPath)) try { grant=JsonSerializer.Deserialize<SavedGrant>(ProtectedData.Unprotect(File.ReadAllBytes(grantPath),null,DataProtectionScope.CurrentUser)); } catch(CryptographicException){} catch(JsonException){}
     }
     static string Query(IEnumerable<KeyValuePair<string,string>> pairs)=>string.Join("&",pairs.Select(x=>Uri.EscapeDataString(x.Key)+"="+Uri.EscapeDataString(x.Value)));
@@ -40,7 +40,7 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
             var redirect="http://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port+"/callback";
             var url="https://accounts.google.com/o/oauth2/v2/auth?"+Query(new Dictionary<string,string>{
                 ["client_id"]=config.ClientId,["redirect_uri"]=redirect,["response_type"]="code",["scope"]=Scope,["access_type"]="offline",["prompt"]="consent select_account",["state"]=state,["code_challenge"]=Pkce.Challenge(verifier),["code_challenge_method"]="S256"});
-            Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+            openBrowser(url);
             using var connection=await listener.AcceptTcpClientAsync(token);
             using var stream=connection.GetStream();
             var bytes=new List<byte>(); byte[] one=new byte[1];

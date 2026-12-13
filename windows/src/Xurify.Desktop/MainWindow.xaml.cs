@@ -11,6 +11,9 @@ public partial class MainWindow:Window
     readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed;
     public MainWindow(PlayerViewModel vm,bool smoke=false){
         InitializeComponent();this.vm=vm;this.smoke=smoke;DataContext=vm;
+        SourceInitialized+=(_,_)=>ApplyNativeCaption();
+        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(PlayerViewModel.Screen)&&SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));};
+        if(!smoke)Loaded+=(_,_)=>{if(vm.Connected&&!vm.HasRoot)vm.BrowseCommand.Execute(null);};
         if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source){source.AddHook(WindowMessage);try{systemMedia=new SystemMedia(source.Handle,vm,Dispatcher);}catch(System.Runtime.InteropServices.COMException){vm.Status="System media session unavailable; player controls remain usable.";}}};CreateTray();}
         StateChanged+=(_,_)=>{if(!smoke&&WindowState==WindowState.Minimized&&vm.MinimizeToTray)Hide();};
         Closing+=CloseAsync;Closed+=(_,_)=>{try{systemMedia?.Dispose();}catch(System.Runtime.InteropServices.COMException){}tray?.Dispose();vm.Dispose();};
@@ -36,9 +39,9 @@ public partial class MainWindow:Window
     IntPtr WindowMessage(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled){
         if(msg==0x0319){int command=(int)((lParam.ToInt64()>>16)&0x0fff);switch(command){case 11:vm.NextCommand.Execute(null);break;case 12:vm.PreviousCommand.Execute(null);break;case 14:vm.ToggleCommand.Execute(null);break;default:return IntPtr.Zero;}handled=true;return new IntPtr(1);}return IntPtr.Zero;
     }
-    void MinimizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState.Minimized;
-    void MaximizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
-    void CloseWindow(object sender,RoutedEventArgs e)=>Close();
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+    void ApplyNativeCaption(){if(SystemParameters.HighContrast)return;int dark=1;var handle=new WindowInteropHelper(this).Handle;if(DwmSetWindowAttribute(handle,20,ref dark,4)!=0)_=DwmSetWindowAttribute(handle,19,ref dark,4);}
+    void PlayerKeyboard(object sender,KeyEventArgs e){if(Keyboard.Modifiers!=ModifierKeys.Control)return;switch(e.Key){case Key.Space:vm.ToggleCommand.Execute(null);break;case Key.F:vm.NavigateCommand.Execute("search");break;case Key.H:vm.NavigateCommand.Execute("home");break;default:return;}e.Handled=true;}
     void OpenRow(object sender,MouseButtonEventArgs e){if(e.OriginalSource is DependencyObject d&&FindAncestor<Button>(d) is not null)return;if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
     static T? FindAncestor<T>(DependencyObject? obj) where T:DependencyObject{while(obj is not null){if(obj is T t)return t;obj=obj is System.Windows.Media.Visual?System.Windows.Media.VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj);}return null;}
     void OpenRowKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;vm.OpenCommand.Execute(null);}}

@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -161,7 +162,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [RelayCommand] void Cancel()=>operation?.Cancel();
     [RelayCommand] void Navigate(string destination){if(Busy)return;view=destination;Search="";Refresh();}
     [RelayCommand] Task Connect()=>Run(async ct=>{
-        SaveQueue();await StopAsync();Status="Authorize Xurify in your browser.";await Task.Run(RecoverErasure,ct);await oauth.ConnectAsync(ct);RestoreQueue(oauth.Current!.Key);startupJobsChecked=false;view="home";Refresh();Status="Google account connected.";if(library.Root(oauth.Current.Key) is null)await ChooseRoot(oauth.Current.Key,ct);else Status="Connected. Your saved library is ready.";
+        SaveQueue();await StopAsync();Status="Authorize Xurify in your browser.";await Task.Run(RecoverErasure,ct);try{await oauth.ConnectAsync(ct);}finally{RestoreQueue(oauth.Current?.Key??"local");startupJobsChecked=false;view="home";Search="";Refresh();}Status="Google account connected.";if(library.Root(oauth.Current.Key) is null)await ChooseRoot(oauth.Current.Key,ct);else Status="Connected. Your saved library is ready.";
     });
     [RelayCommand] Task Browse()=>Run(async ct=>{
         if(oauth.Current is not Account a){Status="Connect a Google account first.";return;}await ChooseRoot(a.Key,ct);
@@ -321,7 +322,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     }
     async Task Advance(int delta,bool automatic,CancellationToken ct){if(queue.Count==0)return;SaveQueue();resumeFraction=0;if(automatic&&repeat==2){await StartTrack(ct);return;}if(shuffle&&queue.Count>1){int next=Random.Shared.Next(queue.Count-1);index=next>=index?next+1:next;}else index+=delta;if(index>=queue.Count||index<0){if(repeat==1)index=(index+queue.Count)%queue.Count;else{await StopAsync();index=Math.Clamp(index,0,queue.Count-1);SaveQueue();Status="Queue ended.";return;}}await StartTrack(ct);}
     [RelayCommand] Task Next()=>Run(ct=>Advance(1,false,ct));
-    [RelayCommand] Task Previous()=>Run(ct=>Advance(-1,false,ct));
+    [RelayCommand] Task Previous()=>Run(async ct=>{if(index==0){resumeFraction=0;await StartTrack(ct);}else await Advance(-1,false,ct);});
     [RelayCommand] Task Toggle()=>Run(async ct=>{if(output is null){if(index>=0)await StartTrack(ct);else if(Selected?.Track is Track t){var tracks=Rows.Where(x=>x.Track is not null).Select(x=>x.Track!).ToList();await StartQueue(tracks,tracks.IndexOf(t),AccountKey,ct);}else Status="Choose a track to start playback.";return;}var device=output;if(device.PlaybackState==PlaybackState.Playing){await Task.Run(device.Pause,ct);PlayLabel="Play";}else{await Task.Run(device.Play,ct);PlayLabel="Pause";}});
     [RelayCommand] void Shuffle(){shuffle=!shuffle;ShuffleActive=shuffle;SaveQueue();Status=shuffle?"Shuffle enabled":"Shuffle disabled";}
     [RelayCommand] void Repeat(){repeat=(repeat+1)%3;SaveQueue();RepeatLabel=repeat switch{1=>"Repeat all",2=>"Repeat one",_=>"Repeat off"};}
