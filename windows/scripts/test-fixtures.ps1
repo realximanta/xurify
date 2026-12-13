@@ -2,7 +2,13 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $dir=Join-Path (Get-Location) 'out/fixtures'
 New-Item -ItemType Directory -Force $dir | Out-Null
-if(-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)){throw 'ffmpeg is required to generate synthetic audio verification fixtures'}
+if(-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)){
+  if($env:GITHUB_ACTIONS -ne 'true'){throw 'Install ffmpeg to generate synthetic audio verification fixtures'}
+  & choco install ffmpeg --version=9.0.2 -y --no-progress
+  if($LASTEXITCODE -ne 0){throw 'Pinned ffmpeg test dependency installation failed'}
+  $env:Path="$env:ChocolateyInstall\bin;$env:Path"
+}
+if(-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)){throw 'ffmpeg unavailable after installation'}
 & ffmpeg -version | Select-Object -First 1
 foreach($item in @(@('wav','pcm_s16le'),@('mp3','libmp3lame'),@('m4a','aac'),@('aac','aac'),@('flac','flac'),@('ogg','libvorbis'))){
   $extension=$item[0];$codec=$item[1]
