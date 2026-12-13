@@ -31,7 +31,8 @@ public sealed class Drive : IDisposable
         var buffer=new byte[8192];int n;while((n=await stream.ReadAsync(buffer,ct))>0){if(output.Length+n>8*1024*1024)throw new IOException("Drive metadata response too large.");output.Write(buffer,0,n);}
         return JsonDocument.Parse(output.ToArray());
     }
-    public async Task<Folder> Root(string account,CancellationToken ct){using var d=await Json(account,"files/root?fields=id,name,mimeType",ct);return new(Identity.SafeId(d.RootElement.GetProperty("id").GetString()!),d.RootElement.GetProperty("name").GetString()!);}
+    public Task<Folder> Root(string account,CancellationToken ct)=>FolderDetails(account,"root",ct);
+    public async Task<Folder> FolderDetails(string account,string id,CancellationToken ct){using var d=await Json(account,"files/"+Identity.SafeId(id)+"?fields=id,name,mimeType,trashed",ct);var x=d.RootElement;if(x.GetProperty("mimeType").GetString()!=FolderMime||x.GetProperty("trashed").GetBoolean())throw new IOException("Folder is not available.");return new(Identity.SafeId(x.GetProperty("id").GetString()!),x.GetProperty("name").GetString()!);}
     async Task<List<JsonElement>> Children(string account,string folder,CancellationToken ct)
     {
         Identity.SafeId(folder);var list=new List<JsonElement>();var seen=new HashSet<string>();string? page=null;
@@ -68,6 +69,7 @@ public sealed class Drive : IDisposable
     public async Task<byte[]> Range(string account,Track track,long start,int count,CancellationToken ct)
     {
         if(start<0||count<1||count>1024*1024||start>=track.Size)throw new ArgumentOutOfRangeException(nameof(start));
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));ct=deadline.Token;
         var end=Math.Min(track.Size-1,start+count-1);
         using var response=await Get(account,"files/"+Identity.SafeId(track.Id)+"?alt=media",ct,start,end);
         var range=response.Content.Headers.ContentRange;

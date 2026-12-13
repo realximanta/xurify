@@ -28,7 +28,7 @@ public partial class MainWindow:Window
         if(!ReleaseSecurity.CanInstall(ReleaseSecurity.VersionOf(m.Tag)!,installed,schema,m.DatabaseSchema))throw new IOException("Unsafe downgrade blocked.");
     }
     async Task Execute(string path,ReleaseManifest manifest,CancellationToken ct){
-        CheckInstall(manifest);await ReleaseSecurity.VerifyPackage(path,manifest,ct);
+        CheckInstall(manifest);using var immutable=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);await ReleaseSecurity.VerifyPackage(path,manifest,ct);
         if(MessageBox.Show("Run the verified Xurify setup? It will show its installation options. Existing user data is preserved. Windows may show a self-signed publisher warning.","Verify installation",MessageBoxButton.YesNo)!=MessageBoxResult.Yes){Status.Text="Installation cancelled.";return;}
         ct.ThrowIfCancellationRequested();
         using var process=Process.Start(new ProcessStartInfo(path){UseShellExecute=true})??throw new IOException("Installer failed to start.");

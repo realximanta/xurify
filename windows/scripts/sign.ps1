@@ -5,7 +5,7 @@ if($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Inval
 $expected='EEE168C725A3FA6901B51B4BE4F14280679781CE'
 if($env:XURIFY_WINDOWS_CERT_THUMBPRINT -ne $expected){throw 'Publisher thumbprint configuration mismatch'}
 if(-not (Test-Path packaging/publisher.cer)){throw 'Reviewed public publisher certificate required'}
-$public=[System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificateFromFile((Resolve-Path packaging/publisher.cer).Path)
+$public=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path packaging/publisher.cer).Path)
 if($public.Thumbprint -ne $expected){throw 'Public publisher certificate mismatch'}
 if(-not $env:XURIFY_WINDOWS_OAUTH_CLIENT_ID -or -not $env:XURIFY_WINDOWS_OAUTH_CLIENT_SECRET -or -not $env:WINDOWS_PFX_BASE64 -or -not $env:WINDOWS_PFX_PASSWORD){throw 'Missing owner-approved signing or OAuth configuration'}
 $generated='src/Xurify.Desktop/oauth.generated.json'
