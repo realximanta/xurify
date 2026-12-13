@@ -63,9 +63,9 @@ internal static class ExperienceSmoke{
             // Real VM queue/decoder/output pipeline. A sample-consuming output is used only on a runner without a WaveOut device.
             Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.HasPlayback&&vm.IsActuallyPlaying&&vm.DurationSeconds>10,"start cloud playback");
             string first=vm.PlayingTrackId!;Require(fixture.RangeRequests>0,"authenticated media ranges");
-            await Task.Delay(400);if(!physicalDevice)Require(probes.Sum(p=>p.BytesRead)>0,"decoded samples consumed");
+            await Task.Delay(400);if(!physicalDevice){Require(probes.Sum(p=>p.BytesRead)>0&&probes.Last().NonzeroSamples>0,"decoded nonzero samples consumed");vm.Volume=0;await Task.Delay(250);var probe=probes.Last();long before=probe.NonzeroSamples,readBefore=probe.BytesRead;await Task.Delay(400);Require(probe.BytesRead>readBefore&&probe.NonzeroSamples==before,"software mute produces silence");vm.Volume=.8;await Task.Delay(250);}
             Click(ButtonFor(window,"Pause"));await Settled(vm);Require(!vm.IsActuallyPlaying&&vm.PlayLabel=="Play","pause");
-            await vm.SeekAsync(.45);Require(Math.Abs(vm.Position-.45)<.08,"seek");
+            var seek=window.SeekSlider;var seekPeer=new SliderAutomationPeer(seek);((IRangeValueProvider)seekPeer.GetPattern(PatternInterface.RangeValue)!).SetValue(.45);await Settled(vm);Require(Math.Abs(vm.Position-.45)<.08,"seek via slider automation");
             Click(ButtonFor(window,"Play"));await Settled(vm);Require(vm.IsActuallyPlaying,"resume");
             Click(ButtonFor(window,"Next"));await Settled(vm);Require(vm.PlayingTrackId!=first&&vm.IsActuallyPlaying,"skip");
             Click(ButtonFor(window,"Previous"));await Settled(vm);Require(vm.PlayingTrackId==first&&vm.IsActuallyPlaying,"previous");
@@ -81,7 +81,7 @@ internal static class ExperienceSmoke{
             await Navigate(window,vm,"local");Require(vm.Rows.Count==4,"local library");Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.IsActuallyPlaying,"local playback");
             window.WindowState=WindowState.Maximized;await Task.Delay(300);await Capture(window,Path.Combine(output,"maximized.png"));
             window.WindowState=WindowState.Normal;window.Width=800;window.Height=560;await Task.Delay(200);await Capture(window,Path.Combine(output,"compact.png"));
-            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
+            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),softwareMute=physicalDevice?"requires audible owner verification":"passed sample silence check",taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
         }finally{if(vm is not null)await vm.ShutdownAsync();window?.Close();try{Directory.Delete(root,true);}catch(IOException){}}
     }
     sealed class SyntheticOAuth:HttpMessageHandler{
@@ -112,14 +112,14 @@ internal static class ExperienceSmoke{
         }
     }
     sealed class SampleOutput:IWavePlayer{
-        IWaveProvider? provider;readonly CancellationTokenSource lifetime=new();Task? worker;volatile PlaybackState state;long bytes;
-        public long BytesRead=>Interlocked.Read(ref bytes);public float Volume{get;set;}=1;public PlaybackState PlaybackState=>state;public WaveFormat OutputWaveFormat=>provider!.WaveFormat;
+        IWaveProvider? provider;readonly CancellationTokenSource lifetime=new();Task? worker;volatile PlaybackState state;long bytes,nonzero;
+        public long BytesRead=>Interlocked.Read(ref bytes);public long NonzeroSamples=>Interlocked.Read(ref nonzero);public float Volume{get=>throw new InvalidOperationException("Hardware volume access is prohibited in this fixture.");set=>throw new InvalidOperationException("Hardware volume access is prohibited in this fixture.");}public PlaybackState PlaybackState=>state;public WaveFormat OutputWaveFormat=>provider!.WaveFormat;
         public event EventHandler<StoppedEventArgs>? PlaybackStopped;
         public void Init(IWaveProvider p){provider=p;}
         public void Play(){state=PlaybackState.Playing;worker??=Task.Run(Consume);}
         public void Pause(){state=PlaybackState.Paused;}
         public void Stop(){state=PlaybackState.Stopped;}
-        async Task Consume(){try{var buffer=new byte[8192];while(!lifetime.IsCancellationRequested){if(state==PlaybackState.Playing){int n;lock(provider!)n=provider!.Read(buffer,0,buffer.Length);if(n==0){state=PlaybackState.Stopped;PlaybackStopped?.Invoke(this,new StoppedEventArgs());}else Interlocked.Add(ref bytes,n);}await Task.Delay(80,lifetime.Token);}}catch(OperationCanceledException){}catch(Exception ex){state=PlaybackState.Stopped;PlaybackStopped?.Invoke(this,new StoppedEventArgs(ex));}}
+        async Task Consume(){try{var buffer=new byte[8192];while(!lifetime.IsCancellationRequested){if(state==PlaybackState.Playing){int n;lock(provider!)n=provider!.Read(buffer,0,buffer.Length);if(n==0){state=PlaybackState.Stopped;PlaybackStopped?.Invoke(this,new StoppedEventArgs());}else{Interlocked.Add(ref bytes,n);int count=0;for(int i=0;i+1<n;i+=2)if(buffer[i]!=0||buffer[i+1]!=0)count++;Interlocked.Add(ref nonzero,count);}}await Task.Delay(80,lifetime.Token);}}catch(OperationCanceledException){}catch(Exception ex){state=PlaybackState.Stopped;PlaybackStopped?.Invoke(this,new StoppedEventArgs(ex));}}
         public void Dispose(){lifetime.Cancel();try{worker?.GetAwaiter().GetResult();}finally{lifetime.Dispose();}}
     }
 }

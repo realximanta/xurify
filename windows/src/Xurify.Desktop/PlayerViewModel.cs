@@ -18,7 +18,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     readonly string data;readonly OAuth oauth;readonly Drive drive;readonly Library library;readonly OfflineStore offline;readonly CollectionsStore collections;
     readonly LocalState state;readonly string settingsPath,erasePath;readonly bool smokeMode;DesktopPreferences preferences;DateTimeOffset? sleepUntil;DateTimeOffset nextBackgroundCheck;bool startupJobsChecked,sampling;TaskCompletionSource? idle;int? pendingEnd;double resumeFraction;long lastSaved;
     readonly DispatcherTimer timer;readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
-    CancellationTokenSource? operation,playback;IWavePlayer? output;readonly Func<IWavePlayer> outputFactory;Exception? pendingPlaybackError;WaveStream? reader;RangeStream? remoteStream;string? temporary;bool disposed;
+    CancellationTokenSource? operation,playback;IWavePlayer? output;PcmOutput? gain;readonly Func<IWavePlayer> outputFactory;Exception? pendingPlaybackError;WaveStream? reader;RangeStream? remoteStream;string? temporary;bool disposed;
     List<Track> queue=[];int index=-1;string queueAccount="local";int generation;bool shuffle;int repeat;double previousVolume=.8;
     string view="home";Folder? folder;string? albumId,playlistId,artistId;List<Row> source=[];
     public ObservableCollection<Row> Rows{get;}=[];
@@ -146,7 +146,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     }
     void Filter(){var query=Identity.SearchKey(Search);Rows.Clear();foreach(var row in source.Where(x=>Identity.SearchKey(x.Title+" "+x.Subtitle).Contains(query,StringComparison.Ordinal)))Rows.Add(row);IsEmpty=Rows.Count==0;}
     partial void OnSearchChanged(string value)=>Filter();
-    partial void OnVolumeChanged(double value){if(output is not null)output.Volume=(float)value;}
+    partial void OnVolumeChanged(double value){if(gain is not null)gain.Volume=(float)Math.Clamp(value,0,1);}
     async Task Run(Func<CancellationToken,Task> work){
         if(Busy||disposed)return;Busy=true;Progress=0;idle=new(TaskCreationOptions.RunContinuationsAsynchronously);using var cts=new CancellationTokenSource();operation=cts;
         try{await work(cts.Token);}catch(OperationCanceledException){Status="Cancelled.";}catch(Exception ex){LogFailure("operation",ex);Status=FailureMessage(ex);}
@@ -331,7 +331,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
                 var final=path;reader=await Task.Run<WaveStream>(()=>Path.GetExtension(final).Equals(".wav",StringComparison.OrdinalIgnoreCase)?new WaveFileReader(final):new MediaFoundationReader(final),token);
             }
             token.ThrowIfCancellationRequested();var opened=reader??throw new IOException("Decoder unavailable.");var seek=resumeFraction;resumeFraction=0;
-            output=outputFactory();output.Volume=(float)Volume;var device=output;await Task.Run(()=>{if(seek>0)opened.CurrentTime=TimeSpan.FromSeconds(opened.TotalTime.TotalSeconds*seek);device.Init(opened);},token);token.ThrowIfCancellationRequested();output.PlaybackStopped+=(_,args)=>_ = dispatcher.BeginInvoke(new Action(()=>{if(stamp!=generation||disposed)return;if(args.Exception is not null){LogFailure("audio-output",args.Exception);if(Busy)pendingPlaybackError=args.Exception;else _=Run(async c=>{await StopAsync();Status=FailureMessage(args.Exception);});return;}if(!Busy)_=Run(c=>Advance(1,true,c));else pendingEnd=stamp;}));
+            output=outputFactory();var device=output;float initialGain=(float)Volume;var pcm=await Task.Run(()=>{if(seek>0)opened.CurrentTime=TimeSpan.FromSeconds(opened.TotalTime.TotalSeconds*seek);var converted=new PcmOutput(opened){Volume=initialGain};device.Init(converted);return converted;},token);gain=pcm;gain.Volume=(float)Volume;token.ThrowIfCancellationRequested();output.PlaybackStopped+=(_,args)=>_ = dispatcher.BeginInvoke(new Action(()=>{if(stamp!=generation||disposed)return;if(args.Exception is not null){LogFailure("audio-output",args.Exception);if(Busy)pendingPlaybackError=args.Exception;else _=Run(async c=>{await StopAsync();Status=FailureMessage(args.Exception);});return;}if(!Busy)_=Run(c=>Advance(1,true,c));else pendingEnd=stamp;}));
             await Task.Run(device.Play,token);NowPlaying=t.Name;PlayLabel="Pause";DurationSeconds=await Task.Run(()=>opened.TotalTime.TotalSeconds,token);library.Played(a,t.Id);Position=seek;SaveQueue();Status="Playing";
             var metadata=library.Metadata(a,t);if(metadata is not null)ApplyMetadata(metadata,t);
             else _=LoadMetadataAsync(t,path??temporary,a,stamp,token);
@@ -374,7 +374,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     public void Seek(double fraction)=>_=SeekAsync(fraction);
     async Task StopAsync(){
         generation++;pendingEnd=null;pendingPlaybackError=null;var lifetime=playback;var device=output;var current=reader;var remote=remoteStream;var temp=temporary;
-        playback=null;output=null;reader=null;remoteStream=null;temporary=null;lifetime?.Cancel();
+        playback=null;output=null;gain=null;reader=null;remoteStream=null;temporary=null;lifetime?.Cancel();
         await Task.Run(()=>{try{device?.Dispose();}finally{try{current?.Dispose();}finally{try{remote?.Dispose();}finally{lifetime?.Dispose();if(temp is not null)try{File.Delete(temp);}catch(IOException){}}}}});
         NowPlaying="Nothing playing";NowArtist="";Artwork=null;DurationSeconds=0;PlayLabel="Play";Position=0;TimeLabel="0:00 / 0:00";Elapsed="0:00";Total="0:00";
     }
