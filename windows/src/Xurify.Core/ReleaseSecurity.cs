@@ -60,8 +60,8 @@ public static class ReleaseSecurity
 }
 public sealed class ReleaseClient:IDisposable
 {
-    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};
-    public ReleaseClient(){http.DefaultRequestHeaders.UserAgent.ParseAdd("Xurify-Windows-Installer/1.0");}
+    readonly HttpClient http;
+    public ReleaseClient(HttpMessageHandler? handler=null){http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};http.DefaultRequestHeaders.UserAgent.ParseAdd("Xurify-Windows-Installer/1.0");}
     async Task<HttpResponseMessage> Open(Uri url,bool asset,CancellationToken ct){
         for(int i=0;i<6;i++){
             if(asset?!ReleaseSecurity.AllowedAsset(url):url.Scheme!="https"||url.Host!="api.github.com")throw new IOException("Untrusted download address.");
@@ -88,10 +88,12 @@ public sealed class ReleaseClient:IDisposable
     }
     public async Task Download(WindowsRelease r,ReleaseManifest m,string path,IProgress<double> progress,CancellationToken ct){
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromMinutes(20));ct=deadline.Token;
+        bool created=false;try{
         using var response=await Open(Asset(r.Tag,r.Setup),true,ct);using var source=await response.Content.ReadAsStreamAsync(ct);
         using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true)){
-            byte[] bytes=new byte[65536];long total=0;int n;while((n=await source.ReadAsync(bytes,ct))>0){total+=n;if(total>m.Size)throw new IOException("Installer exceeds signed size.");await file.WriteAsync(bytes.AsMemory(0,n),ct);progress.Report((double)total/m.Size);}await file.FlushAsync(ct);
+            created=true;byte[] bytes=new byte[65536];long total=0;int n;while((n=await source.ReadAsync(bytes,ct))>0){total+=n;if(total>m.Size)throw new IOException("Installer exceeds signed size.");await file.WriteAsync(bytes.AsMemory(0,n),ct);progress.Report((double)total/m.Size);}await file.FlushAsync(ct);
         }await ReleaseSecurity.VerifyPackage(path,m,ct);
+        }catch{if(created)File.Delete(path);throw;}
     }
     public void Dispose()=>http.Dispose();
 }

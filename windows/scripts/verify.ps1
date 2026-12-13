@@ -9,7 +9,9 @@ foreach ($p in Get-ChildItem src,tests -Recurse -Filter *.csproj) {
 }
 Invoke-Dotnet restore Xurify.Windows.slnx --locked-mode
 Invoke-Dotnet build Xurify.Windows.slnx -c Release --no-restore
-Invoke-Dotnet test tests/Xurify.Tests/Xurify.Tests.csproj -c Release --no-build --no-restore --logger 'trx;LogFileName=windows.trx'
+& (Join-Path $PSScriptRoot 'test-fixtures.ps1')
+Invoke-Dotnet test tests/Xurify.Tests/Xurify.Tests.csproj -c Release --no-build --no-restore --filter 'FullyQualifiedName!~AuthenticodeFixture' --logger 'trx;LogFileName=windows.trx'
+& (Join-Path $PSScriptRoot 'test-authenticode.ps1')
 $report = & dotnet list Xurify.Windows.slnx package --no-restore --vulnerable --include-transitive --format json
 if ($LASTEXITCODE -ne 0) { throw 'Dependency advisory query failed' }
 $report | Write-Output

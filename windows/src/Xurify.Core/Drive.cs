@@ -67,6 +67,7 @@ public sealed class Drive : IDisposable
         using var d=await Json(account,"files/"+Identity.SafeId(track.Id)+"?fields=version,size,trashed",ct);
         var x=d.RootElement;if(x.GetProperty("trashed").GetBoolean()||x.GetProperty("version").GetString()!=track.Revision||!long.TryParse(x.GetProperty("size").GetString(),out var size)||size!=track.Size)throw new IOException("Track changed; synchronize the library.");
     }
+    public async Task<byte[]> VerifiedRange(string account,Track track,long start,int count,CancellationToken ct){await VerifyRevision(account,track,ct);var bytes=await Range(account,track,start,count,ct);await VerifyRevision(account,track,ct);return bytes;}
     public async Task<byte[]> Range(string account,Track track,long start,int count,CancellationToken ct)
     {
         if(start<0||count<1||count>1024*1024||start>=track.Size)throw new ArgumentOutOfRangeException(nameof(start));

@@ -222,7 +222,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             if(path is null){if(oauth.Current?.Key!=a)throw new InvalidOperationException();path=await offline.Verify(a,t,token);}
             if(path is null){
                 await drive.VerifyRevision(a,t,token);
-                remoteStream=new RangeStream(t.Size,(offset,count,c)=>drive.Range(a,t,offset,count,c),token,Math.Clamp(preferences.BufferKiB,64,1024)*1024);
+                remoteStream=new RangeStream(t.Size,(offset,count,c)=>drive.VerifiedRange(a,t,offset,count,c),token,Math.Clamp(preferences.BufferKiB,64,1024)*1024);
                 try{
                     var input=remoteStream;
                     reader=await Task.Run<WaveStream>(()=>Path.GetExtension(t.Name).Equals(".wav",StringComparison.OrdinalIgnoreCase)?new WaveFileReader(input):new StreamMediaFoundationReader(input),token);

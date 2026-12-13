@@ -1,6 +1,9 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
+#ifndef SupportedSchema
+  #define SupportedSchema "2"
+#endif
 #ifndef PublishDir
   #define PublishDir "..\out\desktop"
 #endif
@@ -21,6 +24,7 @@ OutputBaseFilename=Xurify-Windows-v{#AppVersion}-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+AppMutex=Local\Xurify.Desktop.v1
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\Xurify.Desktop.exe
@@ -45,7 +49,7 @@ begin
   try
     ExtractTemporaryFile('Xurify-Windows-Installer.exe');
     if not Exec(ExpandConstant('{tmp}\Xurify-Windows-Installer.exe'),
-      '--check-install {#AppVersion} 2', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      '--check-install {#AppVersion} {#SupportedSchema}', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     begin
       SuppressibleMsgBox('Could not verify the existing installation. Setup is blocked.', mbError, MB_OK, IDOK);
       exit;

@@ -13,8 +13,8 @@ public static class Authenticode
     [DllImport("wintrust.dll",ExactSpelling=true,PreserveSig=true)]
     static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
     public static void Verify(string path,X509Certificate2 expected){
-        VerifyFixture(path,expected);
         ReleaseSecurity.ValidatePublisher(expected,DateTimeOffset.UtcNow);
+        VerifyFixture(path,expected);
     }
     public static void VerifyFixture(string path,X509Certificate2 expected){
         using var raw=X509Certificate.CreateFromSignedFile(path);
