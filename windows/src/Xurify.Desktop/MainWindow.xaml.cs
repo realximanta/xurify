@@ -39,7 +39,20 @@ public partial class MainWindow:Window
     void MinimizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState.Minimized;
     void MaximizeWindow(object sender,RoutedEventArgs e)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
     void CloseWindow(object sender,RoutedEventArgs e)=>Close();
-    void OpenRow(object sender,MouseButtonEventArgs e){if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
+    void OpenRow(object sender,MouseButtonEventArgs e){if(e.OriginalSource is DependencyObject d&&FindAncestor<Button>(d) is not null)return;if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
+    static T? FindAncestor<T>(DependencyObject? obj) where T:DependencyObject{while(obj is not null){if(obj is T t)return t;obj=obj is System.Windows.Media.Visual?System.Windows.Media.VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj);}return null;}
+    void OpenRowKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;vm.OpenCommand.Execute(null);}}
+    void CardOpen(object sender,RoutedEventArgs e){if(sender is FrameworkElement element&&element.DataContext is Row row){if(vm.Screen=="home")vm.OpenHomeCollection(row);else{vm.Selected=row;vm.OpenCommand.Execute(null);}}}
+    void RowMenu(object sender,RoutedEventArgs e){
+        if(sender is not Button button||button.DataContext is not Row row)return;
+        vm.Selected=row;var menu=new ContextMenu{Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30,30,30)),Foreground=System.Windows.Media.Brushes.White,PlacementTarget=button};
+        void Add(string text,System.Windows.Input.ICommand command,string? parameter=null){menu.Items.Add(new MenuItem{Header=text,Command=command,CommandParameter=parameter,Foreground=System.Windows.Media.Brushes.White});}
+        if(row.Track is not null){Add("Play",vm.PlayCommand);Add("Add to queue",vm.AddQueueCommand);Add("Toggle favourite",vm.FavouriteCommand);Add("Add to playlist",vm.AddPlaylistCommand);if(row.Track.LocalPath is null){Add("Download",vm.DownloadCommand);Add("Remove download",vm.RemoveDownloadCommand);}if(vm.Screen=="queue"){Add("Move up",vm.MoveQueueCommand,"up");Add("Move down",vm.MoveQueueCommand,"down");Add("Remove from queue",vm.RemoveQueueCommand);}if(vm.Screen=="playlist"){Add("Move up",vm.MovePlaylistCommand,"up");Add("Move down",vm.MovePlaylistCommand,"down");Add("Remove from playlist",vm.RemovePlaylistTrackCommand);}}
+        else{Add("Open",vm.OpenCommand);if(row.Playlist is not null){Add("Rename",vm.RenamePlaylistCommand);Add("Delete",vm.DeletePlaylistCommand);}}
+        menu.IsOpen=true;
+    }
+    void OpenDiagnostics(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(vm.DataDirectory){UseShellExecute=true});
+    void OpenWebsite(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://xurify.ximanta.xyz/"){UseShellExecute=true});
     void SeekMouse(object sender,MouseButtonEventArgs e)=>vm.Seek(((Slider)sender).Value);
     void SeekKey(object sender,KeyEventArgs e)=>vm.Seek(((Slider)sender).Value);
     void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)vm.ImportPaths(files);}
