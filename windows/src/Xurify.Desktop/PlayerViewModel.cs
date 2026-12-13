@@ -167,7 +167,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [RelayCommand] void Cancel()=>operation?.Cancel();
     [RelayCommand] void Navigate(string destination){if(Busy)return;view=destination;Search="";Refresh();}
     [RelayCommand] Task Connect()=>Run(async ct=>{
-        SaveQueue();await StopAsync();Status="Authorize Xurify in your browser.";await Task.Run(RecoverErasure,ct);try{await oauth.ConnectAsync(ct);}finally{RestoreQueue(oauth.Current?.Key??"local");startupJobsChecked=false;view="home";Search="";Refresh();}Status="Google account connected.";if(library.Root(oauth.Current.Key) is null)await ChooseRoot(oauth.Current.Key,ct);else Status="Connected. Your saved library is ready.";
+        SaveQueue();await StopAsync();Status="Authorize Xurify in your browser.";await Task.Run(RecoverErasure,ct);try{await oauth.ConnectAsync(ct);}finally{RestoreQueue(oauth.Current?.Key??"local");startupJobsChecked=false;view="home";Search="";Refresh();}Status="Google account connected.";var active=oauth.Current??throw new InvalidOperationException("Authorization did not return an active account.");if(library.Root(active.Key) is null)await ChooseRoot(active.Key,ct);else Status="Connected. Your saved library is ready.";
     });
     [RelayCommand] Task Browse()=>Run(async ct=>{
         if(oauth.Current is not Account a){Status="Connect a Google account first.";return;}await ChooseRoot(a.Key,ct);
