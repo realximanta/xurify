@@ -29,7 +29,7 @@ public partial class MainWindow:Window
         menu.Items.Add("Play / pause",null,(_,_)=>Dispatcher.Invoke(()=>vm.ToggleCommand.Execute(null)));
         menu.Items.Add("Next",null,(_,_)=>Dispatcher.Invoke(()=>vm.NextCommand.Execute(null)));
         menu.Items.Add("Exit",null,(_,_)=>Dispatcher.Invoke(Close));
-        tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Application,Text="Xurify",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(ShowFromTray);
+        tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? throw new InvalidOperationException("Xurify application icon missing."),Text="Xurify",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(ShowFromTray);
     }
     void ShowFromTray(){Show();WindowState=WindowState.Normal;Activate();}
     async void CloseAsync(object? sender,CancelEventArgs e){if(closed||smoke)return;e.Cancel=true;if(closing)return;closing=true;try{SaveBounds();await vm.ShutdownAsync();}catch{MessageBox.Show("Some local state could not be saved. Existing data has not intentionally been removed.","Xurify");}finally{closed=true;Close();}}
