@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.405'
+      # One-time reviewed TFM migration: generate authentic NuGet lock, then strict verification must reject drift.
+      - name: Generate desktop TFM lock for review
+        shell: pwsh
+        run: |
+          cd windows
+          dotnet restore src/Xurify.Desktop/Xurify.Desktop.csproj --force-evaluate --use-lock-file
+          if ($LASTEXITCODE -ne 0) { throw 'Lock generation failed' }
       - name: Restore, compile, test and audit
         shell: pwsh
         run: ./windows/scripts/verify.ps1

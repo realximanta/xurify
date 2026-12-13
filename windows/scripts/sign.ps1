@@ -56,7 +56,7 @@ try {
   Sign-File $setup
   $sha=(Get-FileHash $setup -Algorithm SHA256).Hash
   $manifest="out/setup/Xurify-Windows-v$Version-manifest.json"
-  $payload=[ordered]@{Tag="windows-v$Version";Architecture='x64';FileName=(Split-Path $setup -Leaf);Size=(Get-Item $setup).Length;Sha256=$sha;DatabaseSchema=1}|ConvertTo-Json -Compress
+  $payload=[ordered]@{Tag="windows-v$Version";Architecture='x64';FileName=(Split-Path $setup -Leaf);Size=(Get-Item $setup).Length;Sha256=$sha;DatabaseSchema=2}|ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path (Get-Location) $manifest),$payload,[Text.UTF8Encoding]::new($false))
   $bytes=[IO.File]::ReadAllBytes((Join-Path (Get-Location) $manifest))
   $rsa=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)

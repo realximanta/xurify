@@ -45,7 +45,7 @@ begin
   try
     ExtractTemporaryFile('Xurify-Windows-Installer.exe');
     if not Exec(ExpandConstant('{tmp}\Xurify-Windows-Installer.exe'),
-      '--check-install {#AppVersion} 1', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      '--check-install {#AppVersion} 2', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     begin
       SuppressibleMsgBox('Could not verify the existing installation. Setup is blocked.', mbError, MB_OK, IDOK);
       exit;

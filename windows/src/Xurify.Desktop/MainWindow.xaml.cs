@@ -8,12 +8,12 @@ using Xurify.Core;
 namespace Xurify.Desktop;
 public partial class MainWindow:Window
 {
-    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;bool closing,closed;
+    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed;
     public MainWindow(PlayerViewModel vm,bool smoke=false){
         InitializeComponent();this.vm=vm;this.smoke=smoke;DataContext=vm;
-        if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source)source.AddHook(WindowMessage);};CreateTray();}
+        if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source){source.AddHook(WindowMessage);try{systemMedia=new SystemMedia(source.Handle,vm,Dispatcher);}catch(System.Runtime.InteropServices.COMException){vm.Status="System media session unavailable; player controls remain usable.";}}};CreateTray();}
         StateChanged+=(_,_)=>{if(!smoke&&WindowState==WindowState.Minimized&&vm.MinimizeToTray)Hide();};
-        Closing+=CloseAsync;Closed+=(_,_)=>{tray?.Dispose();vm.Dispose();};
+        Closing+=CloseAsync;Closed+=(_,_)=>{try{systemMedia?.Dispose();}catch(System.Runtime.InteropServices.COMException){}tray?.Dispose();vm.Dispose();};
     }
     void LoadBounds(){
         try{var g=AtomicJson.Read<WindowGeometry>(Path.Combine(vm.DataDirectory,"window.json"));if(g is null)return;

@@ -15,16 +15,17 @@ public static class Pkce
     public static string Challenge(string verifier)=>Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
     public static bool ValidState(string expected,string? actual)=>actual is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected),Encoding.UTF8.GetBytes(actual));
 }
-public sealed class OAuth : IDisposable
+public interface IDriveAuthorization {Task<string> TokenAsync(string account,CancellationToken ct,bool refresh=false);}
+public sealed class OAuth : IDisposable, IDriveAuthorization
 {
     public const string Scope="https://www.googleapis.com/auth/drive.readonly";
     readonly OAuthConfig config; readonly string grantPath; readonly SemaphoreSlim gate=new(1,1);
-    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)};
+    readonly HttpClient http;
     string? access; DateTimeOffset expiry; SavedGrant? grant;
     public Account? Current=>grant?.Account;
-    public OAuth(OAuthConfig config,string data)
+    public OAuth(OAuthConfig config,string data,HttpMessageHandler? handler=null)
     {
-        this.config=config; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
+        this.config=config;http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(40)}; grantPath=Path.Combine(data,"grant.dpapi"); Directory.CreateDirectory(data);
         if(File.Exists(grantPath)) try { grant=JsonSerializer.Deserialize<SavedGrant>(ProtectedData.Unprotect(File.ReadAllBytes(grantPath),null,DataProtectionScope.CurrentUser)); } catch(CryptographicException){} catch(JsonException){}
     }
     static string Query(IEnumerable<KeyValuePair<string,string>> pairs)=>string.Join("&",pairs.Select(x=>Uri.EscapeDataString(x.Key)+"="+Uri.EscapeDataString(x.Value)));

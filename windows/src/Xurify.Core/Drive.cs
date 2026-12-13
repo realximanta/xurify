@@ -4,10 +4,10 @@ using System.Text.Json;
 namespace Xurify.Core;
 public sealed class Drive : IDisposable
 {
-    readonly OAuth oauth;
-    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};
+    readonly IDriveAuthorization oauth;
+    readonly HttpClient http;
     const string Base="https://www.googleapis.com/drive/v3/";
-    public Drive(OAuth oauth)=>this.oauth=oauth;
+    public Drive(IDriveAuthorization oauth,HttpMessageHandler? handler=null){this.oauth=oauth;http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};}
     async Task<HttpResponseMessage> Get(string account,string path,CancellationToken ct,long? start=null,long? end=null)
     {
         bool refreshed=false;
@@ -27,6 +27,7 @@ public sealed class Drive : IDisposable
     static string E(string s)=>Uri.EscapeDataString(s);
     async Task<JsonDocument> Json(string account,string path,CancellationToken ct)
     {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));ct=deadline.Token;
         using var response=await Get(account,path,ct); using var stream=await response.Content.ReadAsStreamAsync(ct);using var output=new MemoryStream();
         var buffer=new byte[8192];int n;while((n=await stream.ReadAsync(buffer,ct))>0){if(output.Length+n>8*1024*1024)throw new IOException("Drive metadata response too large.");output.Write(buffer,0,n);}
         return JsonDocument.Parse(output.ToArray());
