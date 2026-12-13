@@ -63,7 +63,6 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         try{if(state.Queue(account) is QueueSnapshot saved){var resolved=LocalState.ResolveQueue(saved,library.Tracks(account));queue=resolved.Tracks;index=resolved.Index;resumeFraction=resolved.Fraction;shuffle=saved.Shuffle;repeat=Math.Clamp(saved.Repeat,0,2);RepeatLabel=repeat switch{1=>"Repeat all",2=>"Repeat one",_=>"Repeat off"};if(index>=0){NowPlaying=queue[index].Name+" • resume";PlayLabel="Play";Position=resumeFraction;}}}catch(IOException){Status="Could not restore queue.";}catch(JsonException){Status="Could not restore queue.";}
     }
     void SaveQueue(){
-        if(index<0||index>=queue.Count)return;
         if(queueAccount!="local"&&oauth.Current?.Key!=queueAccount)return;
         try{state.SaveQueue(queueAccount,new(queue.Select(t=>new TrackReference(t.Id,t.Revision)).ToList(),index,Math.Clamp(reader is null?resumeFraction:Position,0,1),shuffle,repeat));}catch(IOException){Status="Could not save playback state.";}
     }
@@ -184,10 +183,15 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         var sync=new System.Windows.Controls.CheckBox{Content="Background sync every 12 hours while Xurify runs",IsChecked=preferences.BackgroundSync,Foreground=System.Windows.Media.Brushes.White,Margin=new Thickness(4)};
         var tray=new System.Windows.Controls.CheckBox{Content="Minimize to tray",IsChecked=preferences.MinimizeToTray,Foreground=System.Windows.Media.Brushes.White,Margin=new Thickness(4)};
         panel.Children.Add(sync);panel.Children.Add(tray);
+        var startup=new System.Windows.Controls.CheckBox{Content="Start Xurify with Windows",IsChecked=preferences.StartWithWindows,Foreground=System.Windows.Media.Brushes.White,Margin=new Thickness(4)};panel.Children.Add(startup);
         panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Streaming memory buffer (64–1024 KiB)",Margin=new Thickness(4)});
         var buffer=new System.Windows.Controls.Slider{Minimum=64,Maximum=1024,TickFrequency=64,IsSnapToTickEnabled=true,Value=Math.Clamp(preferences.BufferKiB,64,1024),Margin=new Thickness(4)};
         panel.Children.Add(buffer);
-        void Apply(){preferences=preferences with{BackgroundSync=sync.IsChecked==true,MinimizeToTray=tray.IsChecked==true,BufferKiB=(int)buffer.Value};SavePreferences();}
+        void Apply(){
+            bool start=startup.IsChecked==true;
+            if(start!=preferences.StartWithWindows){using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");if(start)key.SetValue("Xurify","\""+Environment.ProcessPath+"\"");else key.DeleteValue("Xurify",false);}
+            preferences=preferences with{BackgroundSync=sync.IsChecked==true,MinimizeToTray=tray.IsChecked==true,BufferKiB=(int)buffer.Value,StartWithWindows=start};SavePreferences();
+        }
         void ActionButton(string text,Action action){var button=new System.Windows.Controls.Button{Content=text};button.Click+=(_,_)=>{Apply();window.Close();action();};panel.Children.Add(button);}
         ActionButton("Sleep timer",()=>SleepCommand.Execute(null));
         ActionButton("Storage usage and temporary cache",()=>StorageCommand.Execute(null));
@@ -211,6 +215,9 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         await oauth.DisconnectAsync(CancellationToken.None);queue=[];index=-1;queueAccount="local";view="local";Refresh();
         await Task.Run(()=>RemoveAccountData(a.Key));File.Delete(erasePath);RestoreQueue("local");Refresh();Status="Disconnected locally.";
     });
+    [RelayCommand] void AddQueue(){if(Busy||Selected?.Track is not Track t)return;string account=AccountKey;if(queueAccount!=account){if(HasPlayback){Status="Stop or switch the existing playback account before adding this track.";return;}queue=[];index=-1;queueAccount=account;resumeFraction=0;}if(queue.All(x=>x.Id!=t.Id)){queue.Add(t);if(index<0)index=0;SaveQueue();Status="Added to queue.";}if(view=="queue")Refresh();}
+    [RelayCommand] void RemoveQueue(){if(Busy||view!="queue"||Selected?.Track is not Track t)return;int i=queue.FindIndex(x=>x.Id==t.Id);if(i<0)return;if(i==index&&HasPlayback){Status="Use Next before removing the playing track.";return;}queue.RemoveAt(i);if(i<index)index--;if(index>=queue.Count)index=queue.Count-1;if(queue.Count==0){resumeFraction=0;NowPlaying="Nothing playing";}SaveQueue();Refresh();}
+    [RelayCommand] void MoveQueue(string direction){if(Busy||view!="queue"||Selected?.Track is not Track t)return;int i=queue.FindIndex(x=>x.Id==t.Id),j=i+(direction=="up"?-1:1);if(i<0||j<0||j>=queue.Count)return;(queue[i],queue[j])=(queue[j],queue[i]);if(index==i)index=j;else if(index==j)index=i;SaveQueue();Refresh();Selected=Rows.FirstOrDefault(x=>x.Track?.Id==t.Id);}
     [RelayCommand] Task Play()=>Run(async ct=>{if(Selected?.Track is Track t){var list=Rows.Where(x=>x.Track is not null).Select(x=>x.Track!).ToList();await StartQueue(list,list.IndexOf(t),AccountKey,ct);}else Status="Choose a track.";});
     [RelayCommand] Task PlayAll()=>Run(async ct=>{var tracks=Rows.Where(x=>x.Track is not null).Select(x=>x.Track!).ToList();if(tracks.Count==0){Status="No tracks in this view.";return;}await StartQueue(tracks,0,AccountKey,ct);});
     async Task StartQueue(List<Track> tracks,int start,string account,CancellationToken ct){SaveQueue();queue=tracks;index=start;queueAccount=account;resumeFraction=0;await StartTrack(ct);}

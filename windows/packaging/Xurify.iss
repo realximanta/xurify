@@ -64,3 +64,9 @@ begin
     SuppressibleMsgBox('Installation compatibility could not be verified. Setup is blocked.', mbError, MB_OK, IDOK);
   end;
 end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Xurify');
+end;

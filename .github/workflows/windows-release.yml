@@ -68,9 +68,9 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.validate.outputs.version }}
-          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
-          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
-          XURIFY_WINDOWS_OAUTH_CLIENT_SECRET: ${{ secrets.XURIFY_WINDOWS_OAUTH_CLIENT_SECRET }}
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_ENV_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_ENV_PFX_PASSWORD }}
+          XURIFY_WINDOWS_OAUTH_CLIENT_SECRET: ${{ secrets.XURIFY_WINDOWS_ENV_OAUTH_CLIENT_SECRET }}
           XURIFY_WINDOWS_OAUTH_CLIENT_ID: ${{ vars.XURIFY_WINDOWS_OAUTH_CLIENT_ID }}
           XURIFY_WINDOWS_CERT_THUMBPRINT: ${{ vars.XURIFY_WINDOWS_CERT_THUMBPRINT }}
         run: ./windows/scripts/sign.ps1 -Version $env:VERSION

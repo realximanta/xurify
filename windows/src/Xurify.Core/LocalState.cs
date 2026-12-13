@@ -3,7 +3,7 @@ namespace Xurify.Core;
 public record TrackReference(string Id,string Revision);
 public record QueueSnapshot(List<TrackReference> Tracks,int Index,double Fraction,bool Shuffle,int Repeat);
 public record DownloadJob(string Id,string Revision,string State);
-public record DesktopPreferences(bool BackgroundSync=false,bool MinimizeToTray=false,int BufferKiB=1024,double Volume=.8);
+public record DesktopPreferences(bool BackgroundSync=false,bool MinimizeToTray=false,int BufferKiB=1024,double Volume=.8,bool StartWithWindows=false);
 public record WindowGeometry(double Left,double Top,double Width,double Height,bool Maximized);
 public static class AtomicJson
 {
