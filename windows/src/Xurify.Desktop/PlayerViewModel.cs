@@ -11,13 +11,13 @@ using Microsoft.Win32;
 using NAudio.Wave;
 using Xurify.Core;
 namespace Xurify.Desktop;
-public record Row(string Title,string Subtitle,string Detail,Track? Track=null,Folder? Folder=null,string? Playlist=null,byte[]? Art=null);
+public record Row(string Title,string Subtitle,string Detail,Track? Track=null,Folder? Folder=null,string? Playlist=null,byte[]? Art=null,Func<byte[]?>? ArtLoader=null);
 public sealed partial class PlayerViewModel:ObservableObject,IDisposable
 {
     readonly string data;readonly OAuth oauth;readonly Drive drive;readonly Library library;readonly OfflineStore offline;readonly CollectionsStore collections;
     readonly LocalState state;readonly string settingsPath,erasePath;readonly bool smokeMode;DesktopPreferences preferences;DateTimeOffset? sleepUntil;DateTimeOffset nextBackgroundCheck;bool startupJobsChecked,sampling;TaskCompletionSource? idle;int? pendingEnd;double resumeFraction;long lastSaved;
     readonly DispatcherTimer timer;readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
-    CancellationTokenSource? operation,playback;WaveOutEvent? output;WaveStream? reader;RangeStream? remoteStream;string? temporary;bool disposed;
+    CancellationTokenSource? operation,playback;IWavePlayer? output;readonly Func<IWavePlayer> outputFactory;Exception? pendingPlaybackError;WaveStream? reader;RangeStream? remoteStream;string? temporary;bool disposed;
     List<Track> queue=[];int index=-1;string queueAccount="local";int generation;bool shuffle;int repeat;double previousVolume=.8;
     string view="home";Folder? folder;string? albumId,playlistId,artistId;List<Row> source=[];
     public ObservableCollection<Row> Rows{get;}=[];
@@ -43,6 +43,8 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [ObservableProperty] double durationSeconds;
     [ObservableProperty] System.Windows.Media.ImageSource? artwork;
     public bool HasPlayback=>output is not null;
+    internal bool IsActuallyPlaying=>output?.PlaybackState==PlaybackState.Playing;
+    internal string? PlayingTrackId=>index>=0&&index<queue.Count?queue[index].Id:null;
     [ObservableProperty] string timeLabel="0:00 / 0:00";
     [ObservableProperty] double position;
     [ObservableProperty] double volume=.8;
@@ -51,18 +53,21 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [ObservableProperty] bool busy;
     public string DataDirectory=>data;
     public bool MinimizeToTray=>preferences.MinimizeToTray;
-    public PlayerViewModel(string data,bool smoke=false){
+    public PlayerViewModel(string data,bool smoke=false):this(data,smoke,true,null,null,null){}
+    internal PlayerViewModel(string data,bool smoke,bool seedSmoke,HttpMessageHandler? oauthHandler,HttpMessageHandler? driveHandler,Func<IWavePlayer>? testOutput){
+        if(!smoke&&(oauthHandler is not null||driveHandler is not null||testOutput is not null))throw new InvalidOperationException("Test injection is restricted to smoke mode.");
+        outputFactory=testOutput??(()=>new WaveOutEvent{DesiredLatency=300,NumberOfBuffers=3});
         this.data=data;smokeMode=smoke;settingsPath=Path.Combine(data,"settings.json");erasePath=Path.Combine(data,"erase.pending.json");
         state=new(Path.Combine(data,"state"));preferences=AtomicJson.Read<DesktopPreferences>(settingsPath)??new();Volume=Math.Clamp(preferences.Volume,0,1);using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Xurify.OAuth.json")!;
-        oauth=new(JsonSerializer.Deserialize<OAuthConfig>(stream)!,data);drive=new(oauth);library=new(Path.Combine(data,"library.db"));collections=new(Path.Combine(data,"library.db"));offline=new(Path.Combine(data,"downloads"));
+        oauth=new(JsonSerializer.Deserialize<OAuthConfig>(stream)!,data,oauthHandler);drive=new(oauth,driveHandler);library=new(Path.Combine(data,"library.db"));collections=new(Path.Combine(data,"library.db"));offline=new(Path.Combine(data,"downloads"));
         RecoverErasure();
         if(Directory.Exists(Path.Combine(data,"temporary")))Directory.Delete(Path.Combine(data,"temporary"),true);
         offline.CleanupInterrupted();
-        if(smoke){
+        if(smoke&&seedSmoke){
             foreach(var (id,title,album) in new[]{("one","Morning Light.wav","Synthetic acoustic"),("two","সুৰ — Synthetic.wav","Synthetic Assamese"),("three","संगीत — Synthetic.wav","Synthetic Hindi"),("four","Evening Tone.wav","Synthetic acoustic")}){
-                var path=Path.Combine(data,id+".wav");using(var writer=new WaveFileWriter(path,new WaveFormat(44100,16,1))){var bytes=new byte[88200];for(int i=0;i<44100;i++){short sample=(short)(Math.Sin(i*2*Math.PI*440/44100)*3000);bytes[i*2]=(byte)sample;bytes[i*2+1]=(byte)(sample>>8);}writer.Write(bytes,0,bytes.Length);}
+                var path=Path.Combine(data,id+".wav");using(var writer=new WaveFileWriter(path,new WaveFormat(44100,16,1))){var bytes=new byte[88200];for(int i=0;i<44100;i++){short sample=(short)(Math.Sin(i*2*Math.PI*440/44100)*3000);bytes[i*2]=(byte)sample;bytes[i*2+1]=(byte)(sample>>8);}for(int second=0;second<18;second++)writer.Write(bytes,0,bytes.Length);}
                 library.Import(new(id,title,Identity.Hash(album),album,"1",new FileInfo(path).Length,"audio/wav",path));
-            }view="home";Status="Synthetic preview • private library data is not used.";
+            }collections.Create("local","Synthetic evening mix");var playlist=collections.List("local")[0];collections.Add("local",playlist.Id,"one");collections.Add("local",playlist.Id,"four");view="home";Status="Synthetic preview • private library data is not used.";
         }
         RestoreQueue(oauth.Current?.Key??"local");
         timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(300)};timer.Tick+=(_,_)=>Tick();timer.Start();Refresh();
@@ -91,10 +96,11 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     void Refresh(){
         Screen=view;Connected=oauth.Current is not null;HasRoot=oauth.Current is Account current&&library.Root(current.Key) is not null;
         AccountLabel=oauth.Current is null?"Google Drive disconnected • local music is available":"Connected: "+oauth.Current.Display;
-        var tracks=library.Tracks(AccountKey,view is "history" or "favourites"?view: "all");var tags=library.MetadataFor(AccountKey);
+        var rowAccount=AccountKey;var tracks=library.Tracks(AccountKey,view is "history" or "favourites"?view: "all");var tags=library.MetadataFor(AccountKey);
         LibrarySummary=tracks.Count+" tracks";
         HomeAlbums.Clear();HomePlaylists.Clear();
-        if(view=="home"){foreach(var g in tracks.GroupBy(t=>t.FolderId).Take(6))HomeAlbums.Add(new Row(g.First().Album,"Album",g.Count()+" tracks",Folder:new Folder(g.Key,g.First().Album),Art:g.Select(t=>tags.GetValueOrDefault(t.Id)?.Artwork).FirstOrDefault(a=>a is not null)));foreach(var p in collections.List(AccountKey).Take(6))HomePlaylists.Add(new Row(p.Name,"Playlist","Open",Playlist:p.Id));}
+        byte[]? GetArt(Track track)=>tags.ContainsKey(track.Id)?library.Metadata(AccountKey,track)?.Artwork:null;
+        if(view=="home"){foreach(var g in tracks.GroupBy(t=>t.FolderId).Take(6))HomeAlbums.Add(new Row(g.First().Album,"Album",g.Count()+" tracks",Folder:new Folder(g.Key,g.First().Album),Art:g.Take(3).Select(GetArt).FirstOrDefault(a=>a is not null)));foreach(var p in collections.List(AccountKey).Take(6))HomePlaylists.Add(new Row(p.Name,"Playlist","Open",Playlist:p.Id));}
         if(view=="albums"){
             var groups=tracks.GroupBy(x=>x.FolderId).OrderBy(g=>g.Key,StringComparer.Ordinal).ToList();
             var duplicates=groups.GroupBy(g=>g.First().Album,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
@@ -112,7 +118,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             if(view=="downloads"){var jobs=state.Jobs(AccountKey).ToLookup(j=>j.Id);tracks=tracks.Where(x=>offline.Exists(AccountKey,x)||jobs[x.Id].Any(j=>j.Revision==x.Revision)).ToList();}
             if(view=="queue")tracks=queue.ToList();
             Heading=view switch{"home"=>"Home","search"=>"Search","local"=>"Local music","favourites"=>"Favourites","history"=>"Recently played","downloads"=>"Downloads","album"=>"Album tracks","artist"=>artistId??"Artist tracks","playlist"=>"Playlist tracks","queue"=>"Playback queue",_=>"All songs"};
-            source=tracks.Select(x=>{var tag=tags.GetValueOrDefault(x.Id);return new Row(tag?.Title??x.Name,x.Album+(tag?.Artist is string artist?" • "+artist:"")+(tag?.EmbeddedAlbum is string embedded?" • "+embedded:""),x.LocalPath is not null?"Local":offline.Exists(AccountKey,x)?"Downloaded":"Google Drive",x,Art:tag?.Artwork);}).ToList();
+            source=tracks.Select(x=>{var tag=tags.GetValueOrDefault(x.Id);return new Row(tag?.Title??x.Name,x.Album+(tag?.Artist is string artist?" • "+artist:"")+(tag?.EmbeddedAlbum is string embedded?" • "+embedded:""),x.LocalPath is not null?"Local":offline.Exists(AccountKey,x)?"Downloaded":"Google Drive",x,ArtLoader:tag is null?null:()=>library.Metadata(rowAccount,x)?.Artwork);}).ToList();
         }
         if(view=="home"){
             var recent=library.Tracks(AccountKey,"history").ToList();
@@ -138,7 +144,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     async Task Run(Func<CancellationToken,Task> work){
         if(Busy||disposed)return;Busy=true;Progress=0;idle=new(TaskCreationOptions.RunContinuationsAsynchronously);using var cts=new CancellationTokenSource();operation=cts;
         try{await work(cts.Token);}catch(OperationCanceledException){Status="Cancelled.";}catch(Exception ex){LogFailure("operation",ex);Status=FailureMessage(ex);}
-        finally{operation=null;Busy=false;Progress=0;idle?.TrySetResult();if(pendingEnd==generation&&!disposed){pendingEnd=null;dispatcher.BeginInvoke(new Action(()=>_=Run(c=>Advance(1,true,c))));}}
+        finally{operation=null;Busy=false;Progress=0;idle?.TrySetResult();if(pendingPlaybackError is Exception failure&&!disposed){pendingPlaybackError=null;pendingEnd=null;_ = dispatcher.BeginInvoke(new Action(()=>_=Run(async c=>{await StopAsync();Status=FailureMessage(failure);})));}else if(pendingEnd==generation&&!disposed){pendingEnd=null;_ = dispatcher.BeginInvoke(new Action(()=>_=Run(c=>Advance(1,true,c))));}}
     }
     void LogFailure(string stage,Exception ex){
         // Never write exception messages, request URLs, paths, account identifiers or credentials.
@@ -298,11 +304,16 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
                 var final=path;reader=await Task.Run<WaveStream>(()=>Path.GetExtension(final).Equals(".wav",StringComparison.OrdinalIgnoreCase)?new WaveFileReader(final):new MediaFoundationReader(final),token);
             }
             token.ThrowIfCancellationRequested();var opened=reader??throw new IOException("Decoder unavailable.");var seek=resumeFraction;resumeFraction=0;
-            output=new WaveOutEvent{Volume=(float)Volume};var device=output;await Task.Run(()=>{if(seek>0)opened.CurrentTime=TimeSpan.FromSeconds(opened.TotalTime.TotalSeconds*seek);device.Init(opened);},token);token.ThrowIfCancellationRequested();output.PlaybackStopped+=(_,args)=>dispatcher.BeginInvoke(new Action(()=>{if(stamp!=generation||disposed)return;if(args.Exception is not null){LogFailure("audio-output",args.Exception);_=Run(async c=>{await StopAsync();Status=FailureMessage(args.Exception);});return;}if(!Busy)_=Run(c=>Advance(1,true,c));else pendingEnd=stamp;}));
+            output=outputFactory();output.Volume=(float)Volume;var device=output;await Task.Run(()=>{if(seek>0)opened.CurrentTime=TimeSpan.FromSeconds(opened.TotalTime.TotalSeconds*seek);device.Init(opened);},token);token.ThrowIfCancellationRequested();output.PlaybackStopped+=(_,args)=>_ = dispatcher.BeginInvoke(new Action(()=>{if(stamp!=generation||disposed)return;if(args.Exception is not null){LogFailure("audio-output",args.Exception);if(Busy)pendingPlaybackError=args.Exception;else _=Run(async c=>{await StopAsync();Status=FailureMessage(args.Exception);});return;}if(!Busy)_=Run(c=>Advance(1,true,c));else pendingEnd=stamp;}));
             await Task.Run(device.Play,token);NowPlaying=t.Name;PlayLabel="Pause";DurationSeconds=await Task.Run(()=>opened.TotalTime.TotalSeconds,token);library.Played(a,t.Id);Position=seek;SaveQueue();Status="Playing";
             var metadata=library.Metadata(a,t);if(metadata is not null)ApplyMetadata(metadata,t);
-            else{try{metadata=await Task.Run(()=>MetadataReader.Read(t,path??temporary,drive,a,token),token);if(metadata is not null&&stamp==generation&&!token.IsCancellationRequested){library.SaveMetadata(a,t,metadata);ApplyMetadata(metadata,t);}}catch(OperationCanceledException)when(!token.IsCancellationRequested){}catch(Exception ex)when(!token.IsCancellationRequested){LogFailure("metadata",ex);}}
+            else _=LoadMetadataAsync(t,path??temporary,a,stamp,token);
         }catch{await StopAsync();throw;}
+    }
+    async Task LoadMetadataAsync(Track track,string? path,string account,int stamp,CancellationToken token){
+        try{var metadata=await Task.Run(()=>MetadataReader.Read(track,path,drive,account,token),token);
+            if(metadata is not null&&stamp==generation&&!token.IsCancellationRequested&&!disposed){library.SaveMetadata(account,track,metadata);ApplyMetadata(metadata,track);}
+        }catch(OperationCanceledException){}catch(Exception ex){LogFailure("metadata",ex);}
     }
     void ApplyMetadata(MusicMetadata metadata,Track track){
         NowPlaying=metadata.Title??track.Name;NowArtist=metadata.Artist??"";Artwork=null;
@@ -311,9 +322,10 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     async Task Advance(int delta,bool automatic,CancellationToken ct){if(queue.Count==0)return;SaveQueue();resumeFraction=0;if(automatic&&repeat==2){await StartTrack(ct);return;}if(shuffle&&queue.Count>1){int next=Random.Shared.Next(queue.Count-1);index=next>=index?next+1:next;}else index+=delta;if(index>=queue.Count||index<0){if(repeat==1)index=(index+queue.Count)%queue.Count;else{await StopAsync();index=Math.Clamp(index,0,queue.Count-1);SaveQueue();Status="Queue ended.";return;}}await StartTrack(ct);}
     [RelayCommand] Task Next()=>Run(ct=>Advance(1,false,ct));
     [RelayCommand] Task Previous()=>Run(ct=>Advance(-1,false,ct));
-    [RelayCommand] Task Toggle()=>Run(async ct=>{if(output is null){if(index>=0)await StartTrack(ct);return;}if(output.PlaybackState==PlaybackState.Playing){output.Pause();PlayLabel="Play";}else{output.Play();PlayLabel="Pause";}});
+    [RelayCommand] Task Toggle()=>Run(async ct=>{if(output is null){if(index>=0)await StartTrack(ct);else if(Selected?.Track is Track t){var tracks=Rows.Where(x=>x.Track is not null).Select(x=>x.Track!).ToList();await StartQueue(tracks,tracks.IndexOf(t),AccountKey,ct);}else Status="Choose a track to start playback.";return;}var device=output;if(device.PlaybackState==PlaybackState.Playing){await Task.Run(device.Pause,ct);PlayLabel="Play";}else{await Task.Run(device.Play,ct);PlayLabel="Pause";}});
     [RelayCommand] void Shuffle(){shuffle=!shuffle;ShuffleActive=shuffle;SaveQueue();Status=shuffle?"Shuffle enabled":"Shuffle disabled";}
     [RelayCommand] void Repeat(){repeat=(repeat+1)%3;SaveQueue();RepeatLabel=repeat switch{1=>"Repeat all",2=>"Repeat one",_=>"Repeat off"};}
+    internal void CreateSmokeCollection(){if(!smokeMode)throw new InvalidOperationException();var tracks=library.Tracks(AccountKey);if(tracks.Count==0)return;collections.Create(AccountKey,"Synthetic favourites");var p=collections.List(AccountKey).First(x=>x.Name=="Synthetic favourites");foreach(var t in tracks.Take(2))collections.Add(AccountKey,p.Id,t.Id);Refresh();}
     [RelayCommand] void FavouritePlaying(){if(index<0||index>=queue.Count||Busy)return;library.Favourite(queueAccount,queue[index].Id);Refresh();Status="Favourite toggled for current track.";}
     [RelayCommand] void Mute(){if(Volume>0){previousVolume=Volume;Volume=0;}else Volume=previousVolume;}
     async void Tick(){
@@ -327,14 +339,14 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             }
         }
         if(sampling||Busy||reader is null)return;sampling=true;var current=reader;int stamp=generation;
-        try{var times=await Task.Run(()=>(current.CurrentTime,current.TotalTime));if(stamp!=generation||disposed)return;Elapsed=times.CurrentTime.ToString(@"m\:ss");Total=times.TotalTime.ToString(@"m\:ss");TimeLabel=Elapsed+" / "+Total;Position=times.TotalTime.TotalSeconds>0?times.CurrentTime.TotalSeconds/times.TotalTime.TotalSeconds:0;
+        try{var times=await Task.Run(()=>{lock(current)return(current.CurrentTime,current.TotalTime);});if(stamp!=generation||disposed)return;Elapsed=times.CurrentTime.ToString(@"m\:ss");Total=times.TotalTime.ToString(@"m\:ss");TimeLabel=Elapsed+" / "+Total;Position=times.TotalTime.TotalSeconds>0?times.CurrentTime.TotalSeconds/times.TotalTime.TotalSeconds:0;
             if(Environment.TickCount64-lastSaved>=3000){lastSaved=Environment.TickCount64;SaveQueue();}
         }catch{}finally{sampling=false;}
     }
-    public Task SeekAsync(double fraction){if(reader is null||Busy)return Task.CompletedTask;return Run(async ct=>{var current=reader;if(current is null)return;bool wasPlaying=output?.PlaybackState==PlaybackState.Playing;output?.Pause();await Task.Run(()=>current.CurrentTime=TimeSpan.FromSeconds(current.TotalTime.TotalSeconds*Math.Clamp(fraction,0,1)),ct);Position=Math.Clamp(fraction,0,1);if(wasPlaying)output?.Play();SaveQueue();});}
+    public Task SeekAsync(double fraction){if(reader is null||Busy)return Task.CompletedTask;return Run(async ct=>{var current=reader;if(current is null)return;bool wasPlaying=output?.PlaybackState==PlaybackState.Playing;var device=output;await Task.Run(()=>{device?.Pause();lock(current)current.CurrentTime=TimeSpan.FromSeconds(current.TotalTime.TotalSeconds*Math.Clamp(fraction,0,1));if(wasPlaying)device?.Play();},ct);Position=Math.Clamp(fraction,0,1);SaveQueue();});}
     public void Seek(double fraction)=>_=SeekAsync(fraction);
     async Task StopAsync(){
-        generation++;pendingEnd=null;var lifetime=playback;var device=output;var current=reader;var remote=remoteStream;var temp=temporary;
+        generation++;pendingEnd=null;pendingPlaybackError=null;var lifetime=playback;var device=output;var current=reader;var remote=remoteStream;var temp=temporary;
         playback=null;output=null;reader=null;remoteStream=null;temporary=null;lifetime?.Cancel();
         await Task.Run(()=>{try{device?.Dispose();}finally{try{current?.Dispose();}finally{try{remote?.Dispose();}finally{lifetime?.Dispose();if(temp is not null)try{File.Delete(temp);}catch(IOException){}}}}});
         NowPlaying="Nothing playing";NowArtist="";Artwork=null;DurationSeconds=0;PlayLabel="Play";Position=0;TimeLabel="0:00 / 0:00";Elapsed="0:00";Total="0:00";
