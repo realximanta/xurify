@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Version,[switch]$BootstrapperOnly)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'authenticode-diagnostics.ps1')
 Set-Location (Join-Path $PSScriptRoot '..')
 & (Join-Path $PSScriptRoot 'restore-publish.ps1')
 if($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Invalid version'}
@@ -31,16 +32,14 @@ try {
     & $signtool.FullName sign /sha1 $expected /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $path
     Assert-Native
     $full=(Resolve-Path $path).Path
+    Write-AuthenticodeDiagnostics $full
     $diagnostic=Join-Path $env:RUNNER_TEMP ('xurify-trust-'+[Guid]::NewGuid().ToString('N')+'.txt')
-    try{
-      $check=Start-Process $verifier -ArgumentList @('--verify-signed',('"'+$full+'"'),('"'+$diagnostic+'"')) -PassThru -Wait
-      if(Test-Path $diagnostic){Get-Content $diagnostic | Write-Output}
-      $signature=Get-AuthenticodeSignature -LiteralPath $full
-      Write-Output "PowerShell Authenticode Status=$($signature.Status); StatusMessage=$($signature.StatusMessage)"
-      if($check.ExitCode -ne 0){throw 'Native executable digest, pinned signer or timestamp verification failed'}
-      if($signature.Status -in @('HashMismatch','NotSigned')){throw 'PowerShell reported missing or modified signature'}
-      # Other PowerShell statuses are diagnostics only: the native verifier must independently pass.
-    }finally{Remove-Item $diagnostic -Force -ErrorAction SilentlyContinue}
+    try {
+      $check=Start-Process $verifier -ArgumentList @('--verify-signed',('"'+$full+'"'),('"'+$diagnostic+'"')) -PassThru
+      if(-not $check.WaitForExit(120000)){Stop-Process -Id $check.Id -Force;throw 'Native verification timed out'}
+      if(Test-Path $diagnostic){Get-Content $diagnostic | ForEach-Object {Write-Host $_}}
+      if($check.ExitCode -ne 0 -or -not (Test-Path $diagnostic)){throw 'Native executable digest, publisher or timestamp verification failed'}
+    } finally {Remove-Item $diagnostic -Force -ErrorAction SilentlyContinue}
   }
   if(-not $BootstrapperOnly){
     & dotnet publish src/Xurify.Desktop/Xurify.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore "-p:Version=$Version" -o out/desktop
