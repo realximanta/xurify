@@ -1,0 +1,8 @@
+# Windows verification
+From windows/ with .NET SDK 10.0.405, Windows SDK SignTool, ffmpeg (synthetic tones), Python 3 (isolated SQLite fixture), Inno Setup 6:
+    ./scripts/verify.ps1
+    ./scripts/package.ps1
+    ./scripts/smoke.ps1
+The normal solution build is framework-dependent, restore is locked, publish restore per application targets win-x64 self-contained. Dependency restore rejects NU1900/NU1903/NU1904/NU1905; JSON vulnerability report rejects high/critical findings. Do not generate locks on ordinary CI.
+The fixture suite checks PKCE, state, DPAPI and identity binding, account partitioning, queue/jobs, metadata migration/Unicode, folder recursion/pagination/duplicates, 401 refresh/range/revision validation, release filtering, signed manifest, invalid signature, corrupted/interrupted installer, schema/downgrade and real synthetic decoder file/range reads. Codec report distinguishes decoder support vs unsupported probes; WAV range and MP3 local decode are baseline gates. Disposable cert fixture signs a copy of a built executable, rejects modified PE bytes and wrong signer, then deletes its private key. Never uses owner signing secrets.
+WPF render captures desktop.png and installer.png from synthetic-only data; actual versioned unsigned setup installs, tests direct blocked downgrade, upgrade, uninstall and schema blocking after uninstall. Reports under out/evidence, tests TRX. Physical Windows 10 build 19045 and both authorized Google accounts remain separate, required acceptance. No hosted runner claim of real sound output, live OAuth, OS support, or public CA trust.

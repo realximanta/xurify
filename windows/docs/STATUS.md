@@ -1,0 +1,19 @@
+# Windows implementation status — 2026-12-13
+PR #13 remains draft. No merge, signing with production key, release/tag, website deployment or Cloud changes.
+
+## Verified hosted history
+- 49089367786: genuine locks generated; NETSDK1134 solution RID build failure.
+- 49102822028 at 5cf0a2e: framework-dependent locked restore/compile/audit, 8/8 tests; superseded during packaging.
+- 49102950540 at d200bd8: all steps green; 10/10 tests, unsigned packaging, WPF screenshots and install/uninstall smoke. Artifact 16671463363 retrieved and inspected; prior sidebar clipping and installer selector contrast corrected in later source.
+- 49103229242 at 8fd26fe: all steps green; 11/11 tests, unsigned packaging, UI and install/uninstall. Includes persistent queue/jobs, erasure recovery, tray, sleep, settings, reordering, foreground media keys and bounded worker cleanup.
+- 49103634903 at 536307a: Windows SDK projection TFM migration compiled, 13/13 tests, audit; deliberate tracked-lock drift failure. Actual generated lock retrieved from job 151047167937 and committed. The temporary generation step was removed.
+- Exact later CI must establish results for expanded decoder, transport, DPAPI, Authenticode and upgrade/downgrade fixtures, separate bootstrapper release automation and settings improvements.
+
+## Current source
+Native WPF/.NET 10 x64; MVVM; OAuth PKCE/DPAPI and verified Drive permission ID; recursive pagination and folder albums; SQLite schema 2 with non-destructive metadata migration; local file/folder import, queue, search, favourites, playlists and order, history, explicit downloads, persistent jobs with recovery and pause/retry, per-account queue/position, read-only range playback with revision checks, configurable memory window, native Media Foundation or bounded compressed fallback, WinRT SMTC and OS media commands, tray, sleep timer, background sync while app runs, window geometry, local erasure journal. Embedded tags are separate from folder grouping: local Windows music properties and bounded ID3 v2.3/v2.4 prefix for cloud. No external art service. Inno direct downgrade guard and independent bootstrapper signature workflow added. All newer features require exact-head testing; live Google and physical PC acceptance are not verified.
+
+## Publisher
+Owner-provided public CER committed at da5a5f5. Independently matched exact SHA-1 and SHA-256, RSA 3072, code-signing key usage, CN=Xurify, self-signature and expiry 2029-12-13. No private key accessed. No public trust asserted. CI uses synthetic configuration and disposable test signing only; private environment migration remains owner-side.
+
+## Remaining limitations
+Format support depends on actual decoder results and installed Windows media components; only declared results should be reported. Some compressed containers may require bounded full-file fallback; Ogg/FLAC/AAC cannot be promised without evidence. No real OAuth/account data on CI. Background sync only while app runs; device-local state only. Local music references originals, rather than copying files. No forensic erasure guarantee. Physical SMTC/tray/DPI, Google refresh/revocation, offline data integrity under real interruption, and signed production package acceptance remain. Verify all exact-head automated results before marking ready. See ARCHITECTURE.md, TESTING.md and RELEASE.md.

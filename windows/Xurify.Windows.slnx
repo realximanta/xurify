@@ -1,0 +1,1 @@
+<Solution><Project Path="src/Xurify.Core/Xurify.Core.csproj"/><Project Path="src/Xurify.Desktop/Xurify.Desktop.csproj"/><Project Path="src/Xurify.Installer/Xurify.Installer.csproj"/><Project Path="tests/Xurify.Tests/Xurify.Tests.csproj"/></Solution>

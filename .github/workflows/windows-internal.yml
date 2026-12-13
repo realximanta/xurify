@@ -1,0 +1,71 @@
+name: Windows internal signed installer
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact reviewed main commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: windows-signing
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha && vars.XURIFY_WINDOWS_INTERNAL_APPROVED_SHA == github.sha
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        run: ./windows/scripts/verify.ps1
+      - shell: pwsh
+        run: |
+          if (-not (Test-Path windows/packaging/publisher.cer)) { throw 'Public publisher certificate missing' }
+  sign:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha && vars.XURIFY_WINDOWS_INTERNAL_APPROVED_SHA == github.sha
+    environment: windows-internal-signing
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        run: |
+          ./windows/scripts/restore-publish.ps1
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          }
+      - name: Sign approved internal installer
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_ENV_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_ENV_PFX_PASSWORD }}
+          XURIFY_WINDOWS_OAUTH_CLIENT_SECRET: ${{ secrets.XURIFY_WINDOWS_ENV_OAUTH_CLIENT_SECRET }}
+          XURIFY_WINDOWS_OAUTH_CLIENT_ID: ${{ vars.XURIFY_WINDOWS_OAUTH_CLIENT_ID }}
+          XURIFY_WINDOWS_CERT_THUMBPRINT: ${{ vars.XURIFY_WINDOWS_CERT_THUMBPRINT }}
+        run: ./windows/scripts/sign.ps1 -Version 1.0.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-internal-signed
+          path: |
+            windows/out/setup/*.exe
+            windows/out/setup/*.sha256
+            windows/out/setup/*-manifest.json
+            windows/out/setup/*-manifest.sig
+            windows/out/installer/Xurify-Windows-Installer.exe
+            windows/out/installer/Xurify-Windows-Installer.exe.sha256
+            windows/out/installer/Xurify-Windows-Installer.exe.sig
+          if-no-files-found: error
+          retention-days: 1

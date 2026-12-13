@@ -1,0 +1,69 @@
+name: Windows bootstrapper release
+on:
+  push:
+    tags: ['installer-v*']
+permissions:
+  contents: read
+concurrency:
+  group: windows-signing
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: windows-2022
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        shell: pwsh
+        env:
+          APPROVED: ${{ vars.XURIFY_WINDOWS_BOOTSTRAPPER_APPROVED_TAG }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag=$env:GITHUB_REF_NAME
+          if($env:APPROVED -cne $tag -or $tag -cnotmatch '^installer-v(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$'){throw 'Exact bootstrapper tag approval required'}
+          if((git rev-parse HEAD).Trim() -ne (git rev-parse origin/main).Trim()){throw 'Release must target reviewed main tip'}
+          $history=gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0){throw 'Release history unavailable'}
+          $version=[Version]$tag.Substring(11)
+          foreach($page in $history){foreach($r in $page){if($r.tag_name -ceq $tag){throw 'Release already exists'};if($r.tag_name -cmatch '^installer-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -and [Version]$r.tag_name.Substring(11) -ge $version){throw 'Bootstrapper version must increase'}}}
+          if(-not (Test-Path windows/packaging/publisher.cer)){throw 'Public publisher certificate missing'}
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        run: ./windows/scripts/verify.ps1
+  release:
+    needs: validate
+    if: vars.XURIFY_WINDOWS_BOOTSTRAPPER_APPROVED_TAG == github.ref_name
+    environment: windows-bootstrapper-signing
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_ENV_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_ENV_PFX_PASSWORD }}
+          XURIFY_WINDOWS_CERT_THUMBPRINT: ${{ vars.XURIFY_WINDOWS_CERT_THUMBPRINT }}
+        run: ./windows/scripts/sign.ps1 -Version $env:VERSION -BootstrapperOnly
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          $base='windows/out/installer/Xurify-Windows-Installer.exe'
+          gh release create $env:GITHUB_REF_NAME $base "$base.sha256" "$base.sig" --verify-tag --latest=false --title "Xurify Windows Installer $env:VERSION" --notes 'Native x64 bootstrapper. Verify exact executable bytes with the reviewed publisher CER and detached RSA SHA-256 signature; Authenticode public trust is separate.'
+          if($LASTEXITCODE -ne 0){throw 'Bootstrapper release creation failed'}
