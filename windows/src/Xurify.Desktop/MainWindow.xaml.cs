@@ -8,11 +8,11 @@ using Xurify.Core;
 namespace Xurify.Desktop;
 public partial class MainWindow:Window
 {
-    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed,seeking;
+    readonly PlayerViewModel vm;readonly bool smoke;System.Windows.Forms.NotifyIcon? tray;SystemMedia? systemMedia;bool closing,closed,seeking,updatingSeek;
     public MainWindow(PlayerViewModel vm,bool smoke=false){
         InitializeComponent();this.vm=vm;this.smoke=smoke;DataContext=vm;
         SourceInitialized+=(_,_)=>ApplyNativeCaption();
-        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(PlayerViewModel.Screen)&&SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));};
+        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(PlayerViewModel.Screen)&&SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));if(e.PropertyName==nameof(PlayerViewModel.Position)&&!seeking){updatingSeek=true;try{SeekSlider.Value=vm.Position;}finally{updatingSeek=false;}}};SeekSlider.Value=vm.Position;
         if(!smoke)Loaded+=(_,_)=>{if(vm.Connected&&!vm.HasRoot)vm.BrowseCommand.Execute(null);};
         if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source){source.AddHook(WindowMessage);try{systemMedia=new SystemMedia(source.Handle,vm,Dispatcher);}catch(System.Runtime.InteropServices.COMException){vm.Status="System media session unavailable; player controls remain usable.";}}};CreateTray();}
         StateChanged+=(_,_)=>{if(!smoke&&WindowState==WindowState.Minimized&&vm.MinimizeToTray)Hide();};
@@ -58,6 +58,7 @@ public partial class MainWindow:Window
     void OpenWebsite(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://xurify.ximanta.xyz/"){UseShellExecute=true});
     void SeekStart(object sender,MouseButtonEventArgs e)=>seeking=true;
     void SeekMouse(object sender,MouseButtonEventArgs e){seeking=false;vm.Seek(((Slider)sender).Value);}
-    void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(vm is null||seeking||!vm.HasPlayback||Math.Abs(e.NewValue-vm.Position)<.002)return;vm.Seek(e.NewValue);}
+    void SeekCaptureLost(object sender,MouseEventArgs e){if(seeking&&Mouse.LeftButton==MouseButtonState.Released){seeking=false;vm.Seek(((Slider)sender).Value);}}
+    void SeekChanged(object sender,RoutedPropertyChangedEventArgs<double> e){if(vm is null||seeking||updatingSeek||!vm.HasPlayback||Math.Abs(e.NewValue-vm.Position)<.002)return;vm.Seek(e.NewValue);}
     async void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)await vm.ImportPathsAsync(files);}
 }

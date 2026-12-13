@@ -15,7 +15,7 @@ if(-not $p.WaitForExit(180000)){Stop-Process -Id $p.Id -Force;throw 'Experience 
 if($p.ExitCode -ne 0){if(Test-Path out/screenshots/failure.txt){Get-Content out/screenshots/failure.txt};throw 'Running WPF experience acceptance failed'}
 foreach($name in @('onboarding','connected','folder-selector','all-songs','active-playback','albums','playlist-detail','home','settings','maximized','compact')){
   $path="out/screenshots/$name.png"
-  if(-not (Test-Path $path) -or [Convert]::ToHexString([IO.File]::ReadAllBytes($path)[0..7]) -ne '89504E470D0A1A0A'){throw "Missing or invalid experience capture: $name"}
+  if(-not (Test-Path $path) -or [Convert]::ToHexString([IO.File]::ReadAllBytes((Resolve-Path $path).Path)[0..7]) -ne '89504E470D0A1A0A'){throw "Missing or invalid experience capture: $name"}
 }
 Get-Content out/screenshots/experience-results.json
 # Verify the checked-in ICO contains all required representations.

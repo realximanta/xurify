@@ -32,6 +32,8 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [ObservableProperty] bool hasRoot;
     [ObservableProperty] bool connected;
     [ObservableProperty] string rootLabel="No Drive folder selected";
+    [ObservableProperty] string heroTitle="Your music, on your terms.";
+    [ObservableProperty] string heroDescription="Connect a Google Drive library or listen to music stored on this PC.";
     [ObservableProperty] bool backgroundSyncEnabled;
     [ObservableProperty] bool minimizeTrayEnabled;
     [ObservableProperty] bool startWindowsEnabled;
@@ -49,6 +51,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [ObservableProperty] double durationSeconds;
     [ObservableProperty] System.Windows.Media.ImageSource? artwork;
     public bool HasPlayback=>output is not null;
+    internal int PlaybackGeneration=>generation;
     internal bool IsActuallyPlaying=>output?.PlaybackState==PlaybackState.Playing;
     internal string? PlayingTrackId=>index>=0&&index<queue.Count?queue[index].Id:null;
     [ObservableProperty] string timeLabel="0:00 / 0:00";
@@ -101,12 +104,14 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     sealed record EraseRequest(string Account);
     void Refresh(){
         Screen=view;Connected=oauth.Current is not null;var musicRoot=oauth.Current is Account current?library.Root(current.Key):null;HasRoot=musicRoot is not null;RootLabel=musicRoot is null?"No Drive folder selected":"Music folder: "+musicRoot.Name;
+        HeroTitle=!Connected?"Your music, on your terms.":!HasRoot?"Choose your music folder.":"Your library is ready.";
+        HeroDescription=!Connected?"Connect a Google Drive library or listen to music stored on this PC.":!HasRoot?"Google Drive is connected. Choose a folder to scan your music library.":RootLabel+" • Your files stay in Google Drive.";
         AccountLabel=oauth.Current is null?"Google Drive disconnected • local music is available":"Connected: "+oauth.Current.Display;
         var rowAccount=AccountKey;var tracks=library.Tracks(AccountKey,view is "history" or "favourites"?view: "all");var tags=library.MetadataFor(AccountKey);
         LibrarySummary=tracks.Count+" tracks";
         HomeAlbums.Clear();HomePlaylists.Clear();
-        byte[]? GetArt(Track track)=>tags.ContainsKey(track.Id)?library.Metadata(AccountKey,track)?.Artwork:null;
-        if(view=="home"){foreach(var g in tracks.GroupBy(t=>t.FolderId).Take(6))HomeAlbums.Add(new Row(g.First().Album,"Album",g.Count()+" tracks",Folder:new Folder(g.Key,g.First().Album),Art:g.Take(3).Select(GetArt).FirstOrDefault(a=>a is not null)));foreach(var p in collections.List(AccountKey).Take(6))HomePlaylists.Add(new Row(p.Name,"Playlist","Open",Playlist:p.Id));}
+        byte[]? GetArt(Track track)=>tags.ContainsKey(track.Id)?library.Metadata(rowAccount,track)?.Artwork:null;
+        if(view=="home"){foreach(var g in tracks.GroupBy(t=>t.FolderId).Take(6))HomeAlbums.Add(new Row(g.First().Album,"Album",g.Count()+" tracks",Folder:new Folder(g.Key,g.First().Album),ArtLoader:()=>g.Take(3).Select(GetArt).FirstOrDefault(a=>a is not null)));foreach(var p in collections.List(AccountKey).Take(6))HomePlaylists.Add(new Row(p.Name,"Playlist","Open",Playlist:p.Id));}
         if(view=="albums"){
             var groups=tracks.GroupBy(x=>x.FolderId).OrderBy(g=>g.Key,StringComparer.Ordinal).ToList();
             var duplicates=groups.GroupBy(g=>g.First().Album,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
@@ -142,9 +147,10 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             "queue"=>"Play a track or add music to your queue.",
             _=>!Connected?"Connect Google Drive or import local music to begin.":!HasRoot?"Choose your Google Drive music folder to populate your library.":"No playable tracks found. Choose another folder or synchronize again."
         };
+        if(view!="home")LibrarySummary=source.Count+(view=="albums"?" albums":view=="artists"?" artists":view=="playlists"?" playlists":" tracks");
         Filter();
     }
-    void Filter(){var query=Identity.SearchKey(Search);Rows.Clear();foreach(var row in source.Where(x=>Identity.SearchKey(x.Title+" "+x.Subtitle).Contains(query,StringComparison.Ordinal)))Rows.Add(row);IsEmpty=Rows.Count==0;}
+    void Filter(){var query=Identity.SearchKey(Search);Rows.Clear();foreach(var row in source.Where(x=>Identity.SearchKey(x.Title+" "+x.Subtitle).Contains(query,StringComparison.Ordinal)))Rows.Add(row);IsEmpty=Rows.Count==0;if(view=="search")LibrarySummary=Rows.Count+" matches";}
     partial void OnSearchChanged(string value)=>Filter();
     partial void OnVolumeChanged(double value){if(gain is not null)gain.Volume=(float)Math.Clamp(value,0,1);}
     async Task Run(Func<CancellationToken,Task> work){
@@ -245,12 +251,12 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         SaveQueue();await StopAsync();offline.Remove(a.Key,t);state.SaveJobs(a.Key,state.Jobs(a.Key).Where(x=>x.Id!=t.Id).ToList());Refresh();Status="Offline copy removed.";
     });
     [RelayCommand] void NewPlaylist(){if(Busy)return;string? name=Prompt("New playlist","Playlist name");if(!string.IsNullOrWhiteSpace(name)){collections.Create(AccountKey,name.Trim());view="playlists";Refresh();}}
-    [RelayCommand] void AddPlaylist(){if(Busy||Selected?.Track is not Track t)return;var list=collections.List(AccountKey);if(list.Count==0){Status="Create a playlist first.";return;}var picker=new System.Windows.Controls.ListBox{ItemsSource=list,DisplayMemberPath="Name",MinHeight=160,Margin=new Thickness(0,8,0,8)};var add=new System.Windows.Controls.Button{Content="Add to playlist",IsDefault=true};var cancel=new System.Windows.Controls.Button{Content="Cancel",IsCancel=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(20)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Choose a playlist",FontSize=23});panel.Children.Add(picker);var actions=new System.Windows.Controls.WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(cancel);actions.Children.Add(add);panel.Children.Add(actions);var dialog=new Window{Title="Add to playlist",Width=440,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black};add.Click+=(_,_)=>{if(picker.SelectedItem is Playlist)dialog.DialogResult=true;};if(dialog.ShowDialog()!=true||picker.SelectedItem is not Playlist match)return;collections.Add(AccountKey,match.Id,t.Id);Status="Added to playlist.";}
+    [RelayCommand] void AddPlaylist(){if(Busy||Selected?.Track is not Track t)return;var list=collections.List(AccountKey);if(list.Count==0){Status="Create a playlist first.";return;}var picker=new System.Windows.Controls.ListBox{ItemsSource=list,DisplayMemberPath="Name",MinHeight=160,Margin=new Thickness(0,8,0,8)};var add=new System.Windows.Controls.Button{Content="Add to playlist",IsDefault=true};var cancel=new System.Windows.Controls.Button{Content="Cancel",IsCancel=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(20)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Choose a playlist",FontSize=23});panel.Children.Add(picker);var actions=new System.Windows.Controls.WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(cancel);actions.Children.Add(add);panel.Children.Add(actions);var dialog=new Window{Title="Add to playlist",Width=440,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black,Foreground=System.Windows.Media.Brushes.White};add.Click+=(_,_)=>{if(picker.SelectedItem is Playlist)dialog.DialogResult=true;};if(dialog.ShowDialog()!=true||picker.SelectedItem is not Playlist match)return;collections.Add(AccountKey,match.Id,t.Id);Status="Added to playlist.";}
     [RelayCommand] void RenamePlaylist(){if(Busy||Selected?.Playlist is not string id)return;var name=Prompt("Rename playlist","New playlist name");if(!string.IsNullOrWhiteSpace(name)){collections.Rename(AccountKey,id,name.Trim());Refresh();}}
     [RelayCommand] void RemovePlaylistTrack(){if(Busy||view!="playlist"||playlistId is null||Selected?.Track is not Track t)return;collections.Remove(AccountKey,playlistId,t.Id);Refresh();}
     [RelayCommand] void MovePlaylist(string direction){if(Busy||view!="playlist"||playlistId is null||Selected?.Track is not Track t)return;collections.Move(AccountKey,playlistId,t.Id,direction=="up"?-1:1);Refresh();Selected=Rows.FirstOrDefault(x=>x.Track?.Id==t.Id);}
     [RelayCommand] void DeletePlaylist(){if(Busy||Selected?.Playlist is not string p)return;if(MessageBox.Show("Delete selected playlist?","Xurify",MessageBoxButton.YesNo)==MessageBoxResult.Yes){collections.Delete(AccountKey,p);Refresh();}}
-    static string? Prompt(string title,string label){var box=new System.Windows.Controls.TextBox{Margin=new Thickness(10),MinWidth=280};var button=new System.Windows.Controls.Button{Content="Save",IsDefault=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(14)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text=label});panel.Children.Add(box);panel.Children.Add(button);var w=new Window{Title=title,SizeToContent=SizeToContent.WidthAndHeight,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black};button.Click+=(_,_)=>w.DialogResult=true;return w.ShowDialog()==true?box.Text:null;}
+    static string? Prompt(string title,string label){var box=new System.Windows.Controls.TextBox{Margin=new Thickness(10),MinWidth=280};var button=new System.Windows.Controls.Button{Content="Save",IsDefault=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(14)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text=label});panel.Children.Add(box);panel.Children.Add(button);var w=new Window{Title=title,SizeToContent=SizeToContent.WidthAndHeight,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black,Foreground=System.Windows.Media.Brushes.White};button.Click+=(_,_)=>w.DialogResult=true;return w.ShowDialog()==true?box.Text:null;}
     [RelayCommand] void About()=>MessageBox.Show("Xurify Windows 1.0.0 • Development build\nYour music. Your cloud. Your vibe.\nInspired by the repository owner's brother and his love of Assamese and Hindi music.\nhttps://xurify.ximanta.xyz\nxurifymusic@gmail.com\nNo backend, ads or analytics.","About Xurify");
     [RelayCommand] void SaveSettings(){
         if(Busy)return;
@@ -263,7 +269,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [RelayCommand] void Settings(){
         if(Busy)return;
         var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(18)};
-        var window=new Window{Title="Xurify settings",Width=460,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black};
+        var window=new Window{Title="Xurify settings",Width=460,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black,Foreground=System.Windows.Media.Brushes.White};
         panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Desktop and playback",FontSize=22,Margin=new Thickness(0,0,0,10)});
         var sync=new System.Windows.Controls.CheckBox{Content="Background sync every 12 hours while Xurify runs",IsChecked=preferences.BackgroundSync,Foreground=System.Windows.Media.Brushes.White,Margin=new Thickness(4)};
         var tray=new System.Windows.Controls.CheckBox{Content="Minimize to tray",IsChecked=preferences.MinimizeToTray,Foreground=System.Windows.Media.Brushes.White,Margin=new Thickness(4)};
@@ -332,7 +338,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             }
             token.ThrowIfCancellationRequested();var opened=reader??throw new IOException("Decoder unavailable.");var seek=resumeFraction;resumeFraction=0;
             output=outputFactory();var device=output;float initialGain=(float)Volume;var pcm=await Task.Run(()=>{if(seek>0)opened.CurrentTime=TimeSpan.FromSeconds(opened.TotalTime.TotalSeconds*seek);var converted=new PcmOutput(opened){Volume=initialGain};device.Init(converted);return converted;},token);gain=pcm;gain.Volume=(float)Volume;token.ThrowIfCancellationRequested();output.PlaybackStopped+=(_,args)=>_ = dispatcher.BeginInvoke(new Action(()=>{if(stamp!=generation||disposed)return;if(args.Exception is not null){LogFailure("audio-output",args.Exception);if(Busy)pendingPlaybackError=args.Exception;else _=Run(async c=>{await StopAsync();Status=FailureMessage(args.Exception);});return;}if(!Busy)_=Run(c=>Advance(1,true,c));else pendingEnd=stamp;}));
-            await Task.Run(device.Play,token);NowPlaying=t.Name;PlayLabel="Pause";DurationSeconds=await Task.Run(()=>opened.TotalTime.TotalSeconds,token);library.Played(a,t.Id);Position=seek;SaveQueue();Status="Playing";
+            await Task.Run(device.Play,token);NowPlaying=t.Name;PlayLabel="Pause";DurationSeconds=await Task.Run(()=>opened.TotalTime.TotalSeconds,token);Total=TimeSpan.FromSeconds(DurationSeconds).ToString(@"m\:ss");Elapsed=TimeSpan.FromSeconds(DurationSeconds*seek).ToString(@"m\:ss");TimeLabel=Elapsed+" / "+Total;library.Played(a,t.Id);Position=seek;SaveQueue();Status="Playing";
             var metadata=library.Metadata(a,t);if(metadata is not null)ApplyMetadata(metadata,t);
             else _=LoadMetadataAsync(t,path??temporary,a,stamp,token);
         }catch{await StopAsync();throw;}

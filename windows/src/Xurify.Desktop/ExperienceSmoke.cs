@@ -69,19 +69,20 @@ internal static class ExperienceSmoke{
             Click(ButtonFor(window,"Play"));await Settled(vm);Require(vm.IsActuallyPlaying,"resume");
             Click(ButtonFor(window,"Next"));await Settled(vm);Require(vm.PlayingTrackId!=first&&vm.IsActuallyPlaying,"skip");
             Click(ButtonFor(window,"Previous"));await Settled(vm);Require(vm.PlayingTrackId==first&&vm.IsActuallyPlaying,"previous");
-            vm.Status=physicalDevice?"Synthetic Drive fixture • real WaveOut device opened":"Synthetic Drive fixture • test sample output (no physical audio device)";
+            await Task.Delay(350);vm.Status=physicalDevice?"Synthetic Drive fixture • real WaveOut device opened":"Synthetic Drive fixture • test sample output (no physical audio device)";
             await Capture(window,Path.Combine(output,"active-playback.png"));
             vm.Selected=vm.Rows.First(x=>x.Track?.Id==first);await vm.DownloadCommand.ExecuteAsync(null);Require(vm.Status.Contains("completed"),"offline download");
-            fixture.BlockNetwork=true;await vm.PlayCommand.ExecuteAsync(null);Require(vm.IsActuallyPlaying,"offline playback without network");fixture.BlockNetwork=false;
+            vm.Selected=vm.Rows.First(x=>x.Track?.Id==first);int priorGeneration=vm.PlaybackGeneration,priorRanges=fixture.RangeRequests;
+            fixture.BlockNetwork=true;await vm.PlayCommand.ExecuteAsync(null);Require(vm.IsActuallyPlaying&&vm.PlayingTrackId==first&&vm.PlaybackGeneration>priorGeneration&&fixture.RangeRequests==priorRanges&&vm.Status=="Playing","offline file reopened without network");fixture.BlockNetwork=false;
             await Navigate(window,vm,"albums");await Capture(window,Path.Combine(output,"albums.png"));
             await Navigate(window,vm,"all");vm.CreateSmokeCollection();await Navigate(window,vm,"playlists");
             vm.Selected=vm.Rows.First();await vm.OpenCommand.ExecuteAsync(null);Require(vm.Screen=="playlist"&&vm.Rows.Count==2,"playlist detail");await Capture(window,Path.Combine(output,"playlist-detail.png"));
             await Navigate(window,vm,"home");await Capture(window,Path.Combine(output,"home.png"));
             await Navigate(window,vm,"settings");await Capture(window,Path.Combine(output,"settings.png"));
-            await Navigate(window,vm,"local");Require(vm.Rows.Count==4,"local library");Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.IsActuallyPlaying,"local playback");
+            string imported=Path.Combine(data,"Imported synthetic.wav");fixture.CopyLocalFixture(imported);await vm.ImportPathsAsync([imported]);Require(vm.Screen=="local"&&vm.Rows.Count==5,"local import");Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.IsActuallyPlaying&&vm.Rows.Any(x=>x.Track?.Id==vm.PlayingTrackId),"local playback");
             window.WindowState=WindowState.Maximized;await Task.Delay(300);await Capture(window,Path.Combine(output,"maximized.png"));
             window.WindowState=WindowState.Normal;window.Width=800;window.Height=560;await Task.Delay(200);await Capture(window,Path.Combine(output,"compact.png"));
-            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),softwareMute=physicalDevice?"requires audible owner verification":"passed sample silence check",taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
+            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",localImport="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),softwareMute=physicalDevice?"requires audible owner verification":"passed sample silence check",taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
         }finally{if(vm is not null)await vm.ShutdownAsync();window?.Close();try{Directory.Delete(root,true);}catch(IOException){}}
     }
     sealed class SyntheticOAuth:HttpMessageHandler{
@@ -90,6 +91,7 @@ internal static class ExperienceSmoke{
     static HttpResponseMessage Json(object value)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(value),Encoding.UTF8,"application/json")};
     sealed class SyntheticDrive:HttpMessageHandler{
         readonly byte[] audio;public int RangeRequests;public bool BlockNetwork;
+        public void CopyLocalFixture(string path)=>File.WriteAllBytes(path,audio);
         const string FolderMime="application/vnd.google-apps.folder";
         public SyntheticDrive(){using var memory=new MemoryStream();using(var writer=new WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(memory),new WaveFormat(44100,16,1))){byte[] one=new byte[88200];for(int i=0;i<44100;i++){short sample=(short)(Math.Sin(i*2*Math.PI*440/44100)*2500);one[i*2]=(byte)sample;one[i*2+1]=(byte)(sample>>8);}for(int j=0;j<18;j++)writer.Write(one,0,one.Length);}audio=memory.ToArray();}
         object FolderItem(string id,string name)=>new{id,name,mimeType=FolderMime,trashed=false};
