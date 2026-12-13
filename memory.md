@@ -117,3 +117,5 @@ PR #13 feat/xurify-windows remains draft. Fixed solution RID build and committed
 
 ## Internal Windows signing hotfix — 2026-12-13
 Run 49114588119 at e58d55f: SignTool signed desktop successfully, native verifier exited zero, redundant PowerShell status gate rejected UnknownError; original HRESULT/StatusMessage were not logged. Focused PR replaces that redundant gate with diagnostic logging and independent RFC3161 SHA256 timestamp signature/imprint and TSA chain verification, retaining exact publisher pin and native digest check. Disposable timestamped and negative fixtures added. No production signing, secret changes, root trust changes or releases. Exact-head CI required.
+
+PR #14 merged at 3dec25e01802c94c4614caed5733509823940db8: CI reproduced PowerShell UnknownError with native 0x800B0109 and valid RFC3161 timestamp/TSA chain. PR #15 repurposed on top of #14, preserving its independent verifier; adds strict native publisher-state pinning and actual published desktop/bootstrapper/setup disposable signing regression. Pending exact-head Windows and Android verification; no production signing.

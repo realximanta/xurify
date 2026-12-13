@@ -55,6 +55,9 @@ jobs:
       - name: Publish unsigned synthetic packages
         shell: pwsh
         run: ./windows/scripts/package.ps1
+      - name: Verify timestamped copies of all published executables
+        shell: pwsh
+        run: ./windows/scripts/test-authenticode.ps1 -PublishedPackages
       - name: UI, install and uninstall smoke
         shell: pwsh
         run: ./windows/scripts/smoke.ps1
