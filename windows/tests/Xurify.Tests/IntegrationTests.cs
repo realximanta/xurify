@@ -86,7 +86,9 @@ public sealed class IntegrationTests:IDisposable
     [Fact] public void AuthenticodeFixture(){
         var signed=Environment.GetEnvironmentVariable("XURIFY_TEST_SIGNED")??throw new InvalidOperationException("Disposable Authenticode fixture missing.");
         using var cert=X509CertificateLoader.LoadCertificateFromFile(Environment.GetEnvironmentVariable("XURIFY_TEST_CERT")!);
-        Authenticode.VerifyFixture(signed,cert);
+        Authenticode.VerifyFixture(signed,cert,Console.WriteLine);
+        Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(Environment.GetEnvironmentVariable("XURIFY_TEST_UNTIMED")!,cert,Console.WriteLine));
+        Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(Environment.GetEnvironmentVariable("XURIFY_TEST_UNSIGNED")!,cert,Console.WriteLine));
         var altered=Path.Combine(dir,"modified.exe");var bytes=File.ReadAllBytes(signed);
         int pe=BitConverter.ToInt32(bytes,0x3c);int optionalSize=BitConverter.ToUInt16(bytes,pe+20);int section=pe+24+optionalSize;int data=BitConverter.ToInt32(bytes,section+20);Assert.InRange(data,512,bytes.Length-512);bytes[data+16]^=1;File.WriteAllBytes(altered,bytes);
         Assert.ThrowsAny<CryptographicException>(()=>Authenticode.VerifyFixture(altered,cert));
