@@ -39,9 +39,9 @@ try {
       Write-Warning 'Authenticode signer is self-signed and not publicly trusted. Pinned certificate chain verified separately.'
     }elseif($signature.Status -ne 'Valid'){throw "Authenticode verification failed: $($signature.Status)"}
   }
-  & dotnet publish src/Xurify.Desktop/Xurify.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:Version=$Version -o out/desktop
+  & dotnet publish src/Xurify.Desktop/Xurify.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore "-p:Version=$Version" -o out/desktop
   Assert-Native
-  & dotnet publish src/Xurify.Installer/Xurify.Installer.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$Version -o out/installer
+  & dotnet publish src/Xurify.Installer/Xurify.Installer.csproj -c Release -r win-x64 --self-contained true --no-restore '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' "-p:Version=$Version" -o out/installer
   Assert-Native
   Sign-File 'out/desktop/Xurify.Desktop.exe'
   Sign-File 'out/installer/Xurify-Windows-Installer.exe'
