@@ -12,8 +12,8 @@ public partial class App:Application
         if(!smoke){instance=new Mutex(true,"Local\\Xurify.Desktop.v1",out bool created);if(!created){Shutdown();return;}}
         string root=smoke?Path.Combine(Path.GetTempPath(),"Xurify-smoke-"+Guid.NewGuid()):Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Xurify","Windows");
         Directory.CreateDirectory(root);
-        var window=new MainWindow(new PlayerViewModel(root,smoke));MainWindow=window;window.Show();
+        var window=new MainWindow(new PlayerViewModel(root,smoke),smoke);MainWindow=window;window.Show();
         if(smoke)window.Dispatcher.BeginInvoke(new Action(()=>{try{window.UpdateLayout();var image=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);image.Render(window);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));using(var f=File.Create(e.Args[1]))encoder.Save(f);Shutdown(0);}catch{Shutdown(1);}}),System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
-    protected override void OnExit(ExitEventArgs e){instance?.Dispose();base.OnExit(e);}
+    protected override void OnExit(ExitEventArgs e){if(instance is not null){try{instance.ReleaseMutex();}catch(ApplicationException){}instance.Dispose();}base.OnExit(e);}
 }
