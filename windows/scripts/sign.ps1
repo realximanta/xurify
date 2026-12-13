@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Version,[switch]$BootstrapperOnly)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'authenticode-diagnostics.ps1')
 Set-Location (Join-Path $PSScriptRoot '..')
 & (Join-Path $PSScriptRoot 'restore-publish.ps1')
 if($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Invalid version'}
@@ -31,22 +32,14 @@ try {
     & $signtool.FullName sign /sha1 $expected /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $path
     Assert-Native
     $full=(Resolve-Path $path).Path
-    $check=Start-Process $verifier -ArgumentList @('--verify-signed',('"'+$full+'"')) -PassThru -Wait
-    if($check.ExitCode -ne 0){throw 'Native executable digest and pinned signer verification failed'}
-    $signature=Get-AuthenticodeSignature $path
-    if(-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $expected){throw 'Authenticode signer mismatch'}
-    # Get-AuthenticodeSignature invokes Windows Authenticode verification, including PE digest.
-    # Explicitly reject HashMismatch, NotSigned, UnknownError and every status other than Valid/NotTrusted.
-    if($signature.Status -eq 'NotTrusted'){
-      $chain=[System.Security.Cryptography.X509Certificates.X509Chain]::new()
-      try{
-        $chain.ChainPolicy.TrustMode=[System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
-        $chain.ChainPolicy.CustomTrustStore.Add($public)|Out-Null
-        $chain.ChainPolicy.RevocationMode=[System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
-        if(-not $chain.Build($signature.SignerCertificate)){throw 'Pinned certificate validation failed'}
-      }finally{$chain.Dispose()}
-      Write-Warning 'Authenticode signer is self-signed and not publicly trusted. Pinned certificate chain verified separately.'
-    }elseif($signature.Status -ne 'Valid'){throw "Authenticode verification failed: $($signature.Status)"}
+    Write-AuthenticodeDiagnostics $full
+    $diagnostic=Join-Path $env:RUNNER_TEMP ('xurify-trust-'+[Guid]::NewGuid().ToString('N')+'.txt')
+    try {
+      $check=Start-Process $verifier -ArgumentList @('--verify-signed',('"'+$full+'"'),('"'+$diagnostic+'"')) -PassThru
+      if(-not $check.WaitForExit(120000)){Stop-Process -Id $check.Id -Force;throw 'Native verification timed out'}
+      if(Test-Path $diagnostic){Get-Content $diagnostic | ForEach-Object {Write-Host $_}}
+      if($check.ExitCode -ne 0 -or -not (Test-Path $diagnostic)){throw 'Native executable digest, publisher or timestamp verification failed'}
+    } finally {Remove-Item $diagnostic -Force -ErrorAction SilentlyContinue}
   }
   if(-not $BootstrapperOnly){
     & dotnet publish src/Xurify.Desktop/Xurify.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore "-p:Version=$Version" -o out/desktop
