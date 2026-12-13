@@ -28,7 +28,7 @@ try {
   $signtool=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
   if(-not $signtool){throw 'SignTool unavailable'}
   function Sign-File([string]$path){
-    & $signtool.FullName sign /sha1 $expected /s My /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $path
+    & $signtool.FullName sign /sha1 $expected /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $path
     Assert-Native
     $full=(Resolve-Path $path).Path
     $check=Start-Process $verifier -ArgumentList @('--verify-signed',('"'+$full+'"')) -PassThru -Wait
