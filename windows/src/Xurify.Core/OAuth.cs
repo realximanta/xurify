@@ -54,16 +54,26 @@ public sealed class OAuth : IDisposable, IDriveAuthorization
                 var part=pair.Split('=',2); if(part.Length==2&&!values.TryAdd(Uri.UnescapeDataString(part[0]),Uri.UnescapeDataString(part[1]))) throw new InvalidDataException("Duplicate callback parameter.");
             }
             bool valid=Pkce.ValidState(state,values.GetValueOrDefault("state"))&&!values.ContainsKey("error")&&values.TryGetValue("code",out var code)&&!string.IsNullOrWhiteSpace(code);
-            var reply=valid?"Authorization received. Return to Xurify.":"Authorization cancelled or rejected.";
-            await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 "+(valid?"200 OK":"400 Bad Request")+"\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+Encoding.UTF8.GetByteCount(reply)+"\r\n\r\n"+reply),token);
-            if(!valid) throw new InvalidOperationException("Authorization rejected.");
-            var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
-            var account=await Identify(result.Access,token);
-            if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");
-            var next=new SavedGrant(result.Refresh,account);
-            Save(next); grant=next; access=result.Access; expiry=DateTimeOffset.UtcNow.AddSeconds(result.Seconds-60);
-            return account;
+            try {
+                if(!valid)throw new InvalidOperationException("Authorization rejected.");
+                var result=await Exchange(new(){["code"]=values["code"],["code_verifier"]=verifier,["redirect_uri"]=redirect,["grant_type"]="authorization_code"},token);
+                var account=await Identify(result.Access,token);
+                if(string.IsNullOrEmpty(result.Refresh))throw new InvalidOperationException("Google did not return an offline grant.");
+                var next=new SavedGrant(result.Refresh,account);
+                Save(next); grant=next; access=result.Access; expiry=DateTimeOffset.UtcNow.AddSeconds(result.Seconds-60);
+                await Reply(stream,true);
+                return account;
+            }catch{await Reply(stream,false);throw;}
         } finally { gate.Release(); }
+    }
+    static async Task Reply(NetworkStream stream,bool success){
+        // Fixed content only; no callback parameters, identity or credentials in the browser response.
+        string title=success?"You're connected.":"Connection not completed.";
+        string detail=success?"Your Google account has been verified and saved securely. Return to Xurify to choose your music folder.":"Authorization was cancelled or could not be completed. Return to Xurify and try again.";
+        string bars=string.Concat(new[]{20,38,58,78,58,38,20}.Select(h=>$"<i style='height:{h}px'></i>"));
+        string html=$"<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Xurify authorization</title><style>body{{margin:0;background:#080808;color:#f4f4f4;font:16px system-ui;display:grid;place-items:center;min-height:100vh}}main{{max-width:480px;padding:40px}}.mark{{display:flex;align-items:center;gap:6px;height:90px}}i{{width:7px;border-radius:4px;background:#a3e635}}h1{{font-size:38px}}p{{color:#bdbdbd;line-height:1.6}}small{{color:#a3e635;letter-spacing:3px}}</style><main><div class='mark'>{bars}</div><small>XURIFY / GOOGLE DRIVE</small><h1>{title}</h1><p>{detail}</p><p>You may close this tab.</p></main></html>";
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try{await stream.WriteAsync(Encoding.UTF8.GetBytes("HTTP/1.1 "+(success?"200 OK":"400 Bad Request")+"\\r\\nContent-Type: text/html; charset=utf-8\\r\\nCache-Control: no-store\\r\\nReferrer-Policy: no-referrer\\r\\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\\r\\nConnection: close\\r\\nContent-Length: "+Encoding.UTF8.GetByteCount(html)+"\\r\\n\\r\\n"+html),deadline.Token);}catch(IOException){}catch(OperationCanceledException){}
     }
     void Save(SavedGrant value)
     {

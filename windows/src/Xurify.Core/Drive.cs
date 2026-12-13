@@ -46,7 +46,7 @@ public sealed class Drive : IDisposable
     }
     const string FolderMime="application/vnd.google-apps.folder";
     public async Task<IReadOnlyList<Folder>> Folders(string account,string parent,CancellationToken ct)=>(await Children(account,parent,ct)).Where(x=>x.GetProperty("mimeType").GetString()==FolderMime).Select(x=>new Folder(Identity.SafeId(x.GetProperty("id").GetString()!),x.GetProperty("name").GetString()!)).OrderBy(x=>x.Name).ToList();
-    public async Task<IReadOnlyList<Track>> Scan(string account,Folder root,CancellationToken ct)
+    public async Task<IReadOnlyList<Track>> Scan(string account,Folder root,CancellationToken ct,IProgress<(int Folders,int Tracks)>? progress=null)
     {
         var pending=new Stack<Folder>();pending.Push(root);var visited=new HashSet<string>();var tracks=new Dictionary<string,Track>();
         while(pending.TryPop(out var folder)){
@@ -60,6 +60,7 @@ public sealed class Drive : IDisposable
                 tracks.TryAdd(id,new Track(id,name,folder.Id,folder.Name,v.GetString()!,size,mime,null,x.TryGetProperty("md5Checksum",out var md5)?md5.GetString():null));
                 if(tracks.Count>200000)throw new IOException("Library limit exceeded.");
             }
+            progress?.Report((visited.Count,tracks.Count));
         }return tracks.Values.ToList();
     }
     public async Task VerifyRevision(string account,Track track,CancellationToken ct)
