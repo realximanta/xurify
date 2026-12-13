@@ -58,5 +58,5 @@ public partial class MainWindow:Window
     void OpenWebsite(object sender,RoutedEventArgs e)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://xurify.ximanta.xyz/"){UseShellExecute=true});
     void SeekMouse(object sender,MouseButtonEventArgs e)=>vm.Seek(((Slider)sender).Value);
     void SeekKey(object sender,KeyEventArgs e)=>vm.Seek(((Slider)sender).Value);
-    void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)vm.ImportPaths(files);}
+    async void ImportDrop(object sender,DragEventArgs e){if(e.Data.GetData(DataFormats.FileDrop) is string[] files)await vm.ImportPathsAsync(files);}
 }

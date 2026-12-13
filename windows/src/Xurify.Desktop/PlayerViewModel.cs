@@ -31,6 +31,11 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     [ObservableProperty] bool isEmpty;
     [ObservableProperty] bool hasRoot;
     [ObservableProperty] bool connected;
+    [ObservableProperty] string rootLabel="No Drive folder selected";
+    [ObservableProperty] bool backgroundSyncEnabled;
+    [ObservableProperty] bool minimizeTrayEnabled;
+    [ObservableProperty] bool startWindowsEnabled;
+    [ObservableProperty] double bufferSizeKiB=512;
     [ObservableProperty] bool shuffleActive;
     [ObservableProperty] string elapsed="0:00";
     [ObservableProperty] string total="0:00";
@@ -59,7 +64,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         if(!smoke&&(oauthHandler is not null||driveHandler is not null||testOutput is not null))throw new InvalidOperationException("Test injection is restricted to smoke mode.");
         outputFactory=testOutput??(()=>new WaveOutEvent{DesiredLatency=300,NumberOfBuffers=3});
         this.data=data;smokeMode=smoke;settingsPath=Path.Combine(data,"settings.json");erasePath=Path.Combine(data,"erase.pending.json");
-        state=new(Path.Combine(data,"state"));preferences=AtomicJson.Read<DesktopPreferences>(settingsPath)??new();Volume=Math.Clamp(preferences.Volume,0,1);using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Xurify.OAuth.json")!;
+        state=new(Path.Combine(data,"state"));preferences=AtomicJson.Read<DesktopPreferences>(settingsPath)??new();Volume=Math.Clamp(preferences.Volume,0,1);BackgroundSyncEnabled=preferences.BackgroundSync;MinimizeTrayEnabled=preferences.MinimizeToTray;StartWindowsEnabled=preferences.StartWithWindows;BufferSizeKiB=preferences.BufferKiB;using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Xurify.OAuth.json")!;
         oauth=new(JsonSerializer.Deserialize<OAuthConfig>(stream)!,data,oauthHandler);drive=new(oauth,driveHandler);library=new(Path.Combine(data,"library.db"));collections=new(Path.Combine(data,"library.db"));offline=new(Path.Combine(data,"downloads"));
         RecoverErasure();
         if(Directory.Exists(Path.Combine(data,"temporary")))Directory.Delete(Path.Combine(data,"temporary"),true);
@@ -95,7 +100,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     }
     sealed record EraseRequest(string Account);
     void Refresh(){
-        Screen=view;Connected=oauth.Current is not null;HasRoot=oauth.Current is Account current&&library.Root(current.Key) is not null;
+        Screen=view;Connected=oauth.Current is not null;var musicRoot=oauth.Current is Account current?library.Root(current.Key):null;HasRoot=musicRoot is not null;RootLabel=musicRoot is null?"No Drive folder selected":"Music folder: "+musicRoot.Name;
         AccountLabel=oauth.Current is null?"Google Drive disconnected • local music is available":"Connected: "+oauth.Current.Display;
         var rowAccount=AccountKey;var tracks=library.Tracks(AccountKey,view is "history" or "favourites"?view: "all");var tags=library.MetadataFor(AccountKey);
         LibrarySummary=tracks.Count+" tracks";
@@ -118,7 +123,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
             if(view=="playlist")tracks=collections.Tracks(AccountKey,playlistId!,tracks);
             if(view=="downloads"){var jobs=state.Jobs(AccountKey).ToLookup(j=>j.Id);tracks=tracks.Where(x=>offline.Exists(AccountKey,x)||jobs[x.Id].Any(j=>j.Revision==x.Revision)).ToList();}
             if(view=="queue")tracks=queue.ToList();
-            Heading=view switch{"home"=>"Home","search"=>"Search","local"=>"Local music","favourites"=>"Favourites","history"=>"Recently played","downloads"=>"Downloads","album"=>"Album tracks","artist"=>artistId??"Artist tracks","playlist"=>"Playlist tracks","queue"=>"Playback queue",_=>"All songs"};
+            Heading=view switch{"home"=>"Home","search"=>"Search","local"=>"Local music","favourites"=>"Favourites","history"=>"Recently played","downloads"=>"Downloads","album"=>tracks.FirstOrDefault()?.Album??"Album tracks","artist"=>artistId??"Artist tracks","playlist"=>collections.List(AccountKey).FirstOrDefault(p=>p.Id==playlistId)?.Name??"Playlist tracks","queue"=>"Playback queue",_=>"All songs"};
             source=tracks.Select(x=>{var tag=tags.GetValueOrDefault(x.Id);return new Row(tag?.Title??x.Name,x.Album+(tag?.Artist is string artist?" • "+artist:"")+(tag?.EmbeddedAlbum is string embedded?" • "+embedded:""),x.LocalPath is not null?"Local":offline.Exists(AccountKey,x)?"Downloaded":"Google Drive",x,ArtLoader:tag is null?null:()=>library.Metadata(rowAccount,x)?.Artwork);}).ToList();
         }
         if(view=="home"){
@@ -185,9 +190,22 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     async Task Scan(string account,Folder root,CancellationToken ct,bool navigate=true){Status="Scanning complete folder tree…";root=await drive.FolderDetails(account,root.Id,ct);var tracks=await drive.Scan(account,root,ct,new Progress<(int Folders,int Tracks)>(p=>Status=$"Scanning • {p.Folders} folders • {p.Tracks} tracks"));ct.ThrowIfCancellationRequested();if(oauth.Current?.Key!=account)throw new InvalidOperationException();await Task.Run(()=>library.Replace(account,root,tracks),ct);state.Synced(account);if(navigate)view="all";if(view!="folders")Refresh();Status=tracks.Count==0?"No supported music found in this folder. Choose another folder or retry.":tracks.Count+" songs synchronized.";}
     public void OpenHomeCollection(Row row){if(Busy)return;if(row.Playlist is string p){playlistId=p;view="playlist";}else if(row.Folder is Folder f){albumId=f.Id;view="album";}else return;Search="";Refresh();}
     [RelayCommand] void Favourite(){if(Busy||Selected?.Track is not Track t)return;library.Favourite(AccountKey,t.Id);Refresh();Status="Favourite toggled.";}
-    [RelayCommand] void ImportFolder(){if(Busy)return;var dlg=new OpenFolderDialog{Title="Select a local audio folder"};if(dlg.ShowDialog()==true)ImportPaths(Directory.EnumerateFiles(dlg.FolderName,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Take(200000));}
-    [RelayCommand] void Import(){if(Busy)return;var dlg=new OpenFileDialog{Multiselect=true,Filter="Audio|*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg"};if(dlg.ShowDialog()==true)ImportPaths(dlg.FileNames);}
-    public void ImportPaths(IEnumerable<string> paths){if(Busy)return;int count=0;foreach(var p in paths.Where(File.Exists).Where(Identity.IsAudio)){var full=Path.GetFullPath(p);var info=new FileInfo(full);library.Import(new(Identity.Hash(full),info.Name,Identity.Hash(info.DirectoryName!),info.Directory!.Name,info.LastWriteTimeUtc.Ticks.ToString(),info.Length,"local",full));count++;}view="local";Search="";Refresh();Status=count+" local file references imported (originals are not copied).";}
+    [RelayCommand] Task ImportFolder(){
+        if(Busy)return Task.CompletedTask;var dlg=new OpenFolderDialog{Title="Select a local audio folder"};
+        return dlg.ShowDialog()==true?ImportPathsAsync(Directory.EnumerateFiles(dlg.FolderName,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint})):Task.CompletedTask;
+    }
+    [RelayCommand] Task Import(){
+        if(Busy)return Task.CompletedTask;var dlg=new OpenFileDialog{Multiselect=true,Filter="Audio|*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg"};return dlg.ShowDialog()==true?ImportPathsAsync(dlg.FileNames):Task.CompletedTask;
+    }
+    public Task ImportPathsAsync(IEnumerable<string> paths)=>Run(async ct=>{
+        Status="Reading local music…";
+        int count=await Task.Run(()=>{
+            var tracks=new List<Track>();
+            foreach(var p in paths.Take(200000)){ct.ThrowIfCancellationRequested();if(!File.Exists(p)||!Identity.IsAudio(p))continue;var full=Path.GetFullPath(p);var info=new FileInfo(full);tracks.Add(new(Identity.Hash(full),info.Name,Identity.Hash(info.DirectoryName!),info.Directory!.Name,info.LastWriteTimeUtc.Ticks.ToString(),info.Length,"local",full));}
+            library.ImportBatch(tracks,ct);return tracks.Count;
+        },ct);
+        view="local";Search="";Refresh();Status=count+" local file references imported (originals are not copied).";
+    });
     void Enqueue(string account,IEnumerable<Track> tracks){
         var jobs=state.Jobs(account);
         foreach(var t in tracks){jobs.RemoveAll(x=>x.Id==t.Id);jobs.Add(new(t.Id,t.Revision,"queued"));}
@@ -227,13 +245,21 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         SaveQueue();await StopAsync();offline.Remove(a.Key,t);state.SaveJobs(a.Key,state.Jobs(a.Key).Where(x=>x.Id!=t.Id).ToList());Refresh();Status="Offline copy removed.";
     });
     [RelayCommand] void NewPlaylist(){if(Busy)return;string? name=Prompt("New playlist","Playlist name");if(!string.IsNullOrWhiteSpace(name)){collections.Create(AccountKey,name.Trim());view="playlists";Refresh();}}
-    [RelayCommand] void AddPlaylist(){if(Busy||Selected?.Track is not Track t)return;var list=collections.List(AccountKey);if(list.Count==0){Status="Create a playlist first.";return;}var name=Prompt("Add to playlist","Enter an existing playlist name");var match=list.Where(x=>x.Name==name).ToArray();if(match.Length!=1){Status="Enter a unique existing playlist name.";return;}collections.Add(AccountKey,match[0].Id,t.Id);Status="Added to playlist.";}
+    [RelayCommand] void AddPlaylist(){if(Busy||Selected?.Track is not Track t)return;var list=collections.List(AccountKey);if(list.Count==0){Status="Create a playlist first.";return;}var picker=new System.Windows.Controls.ListBox{ItemsSource=list,DisplayMemberPath="Name",MinHeight=160,Margin=new Thickness(0,8,0,8)};var add=new System.Windows.Controls.Button{Content="Add to playlist",IsDefault=true};var cancel=new System.Windows.Controls.Button{Content="Cancel",IsCancel=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(20)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Choose a playlist",FontSize=23});panel.Children.Add(picker);var actions=new System.Windows.Controls.WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(cancel);actions.Children.Add(add);panel.Children.Add(actions);var dialog=new Window{Title="Add to playlist",Width=440,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black};add.Click+=(_,_)=>{if(picker.SelectedItem is Playlist)dialog.DialogResult=true;};if(dialog.ShowDialog()!=true||picker.SelectedItem is not Playlist match)return;collections.Add(AccountKey,match.Id,t.Id);Status="Added to playlist.";}
     [RelayCommand] void RenamePlaylist(){if(Busy||Selected?.Playlist is not string id)return;var name=Prompt("Rename playlist","New playlist name");if(!string.IsNullOrWhiteSpace(name)){collections.Rename(AccountKey,id,name.Trim());Refresh();}}
     [RelayCommand] void RemovePlaylistTrack(){if(Busy||view!="playlist"||playlistId is null||Selected?.Track is not Track t)return;collections.Remove(AccountKey,playlistId,t.Id);Refresh();}
     [RelayCommand] void MovePlaylist(string direction){if(Busy||view!="playlist"||playlistId is null||Selected?.Track is not Track t)return;collections.Move(AccountKey,playlistId,t.Id,direction=="up"?-1:1);Refresh();Selected=Rows.FirstOrDefault(x=>x.Track?.Id==t.Id);}
     [RelayCommand] void DeletePlaylist(){if(Busy||Selected?.Playlist is not string p)return;if(MessageBox.Show("Delete selected playlist?","Xurify",MessageBoxButton.YesNo)==MessageBoxResult.Yes){collections.Delete(AccountKey,p);Refresh();}}
     static string? Prompt(string title,string label){var box=new System.Windows.Controls.TextBox{Margin=new Thickness(10),MinWidth=280};var button=new System.Windows.Controls.Button{Content="Save",IsDefault=true};var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(14)};panel.Children.Add(new System.Windows.Controls.TextBlock{Text=label});panel.Children.Add(box);panel.Children.Add(button);var w=new Window{Title=title,SizeToContent=SizeToContent.WidthAndHeight,WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=Application.Current.MainWindow,Content=panel,Background=System.Windows.Media.Brushes.Black};button.Click+=(_,_)=>w.DialogResult=true;return w.ShowDialog()==true?box.Text:null;}
     [RelayCommand] void About()=>MessageBox.Show("Xurify Windows 1.0.0 • Development build\nYour music. Your cloud. Your vibe.\nInspired by the repository owner's brother and his love of Assamese and Hindi music.\nhttps://xurify.ximanta.xyz\nxurifymusic@gmail.com\nNo backend, ads or analytics.","About Xurify");
+    [RelayCommand] void SaveSettings(){
+        if(Busy)return;
+        try{
+            if(StartWindowsEnabled!=preferences.StartWithWindows&&!smokeMode){using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");if(StartWindowsEnabled)key.SetValue("Xurify","\""+Environment.ProcessPath+"\"");else key.DeleteValue("Xurify",false);}
+            preferences=preferences with{BackgroundSync=BackgroundSyncEnabled,MinimizeToTray=MinimizeTrayEnabled,StartWithWindows=StartWindowsEnabled,BufferKiB=(int)Math.Clamp(BufferSizeKiB,64,1024)};
+            SavePreferences();Status="Preferences saved.";
+        }catch(Exception ex){LogFailure("settings",ex);Status="Could not save preferences. Check Windows permissions and retry.";}
+    }
     [RelayCommand] void Settings(){
         if(Busy)return;
         var panel=new System.Windows.Controls.StackPanel{Margin=new Thickness(18)};
@@ -318,7 +344,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
     }
     void ApplyMetadata(MusicMetadata metadata,Track track){
         NowPlaying=metadata.Title??track.Name;NowArtist=metadata.Artist??"";Artwork=null;
-        if(metadata.Artwork is byte[] bytes)try{using var stream=new MemoryStream(bytes);var image=new System.Windows.Media.Imaging.BitmapImage();image.BeginInit();image.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;image.DecodePixelWidth=128;image.StreamSource=stream;image.EndInit();image.Freeze();Artwork=image;}catch(Exception){}
+        if(metadata.Artwork is byte[] bytes)try{using var stream=new MemoryStream(bytes);var image=new System.Windows.Media.Imaging.BitmapImage();image.BeginInit();image.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;image.DecodePixelWidth=128;image.StreamSource=stream;image.EndInit();image.Freeze();Artwork=image;}catch(Exception ex){LogFailure("artwork",ex);}
     }
     async Task Advance(int delta,bool automatic,CancellationToken ct){if(queue.Count==0)return;SaveQueue();resumeFraction=0;if(automatic&&repeat==2){await StartTrack(ct);return;}if(shuffle&&queue.Count>1){int next=Random.Shared.Next(queue.Count-1);index=next>=index?next+1:next;}else index+=delta;if(index>=queue.Count||index<0){if(repeat==1)index=(index+queue.Count)%queue.Count;else{await StopAsync();index=Math.Clamp(index,0,queue.Count-1);SaveQueue();Status="Queue ended.";return;}}await StartTrack(ct);}
     [RelayCommand] Task Next()=>Run(ct=>Advance(1,false,ct));
@@ -342,7 +368,7 @@ public sealed partial class PlayerViewModel:ObservableObject,IDisposable
         if(sampling||Busy||reader is null)return;sampling=true;var current=reader;int stamp=generation;
         try{var times=await Task.Run(()=>{lock(current)return(current.CurrentTime,current.TotalTime);});if(stamp!=generation||disposed)return;Elapsed=times.CurrentTime.ToString(@"m\:ss");Total=times.TotalTime.ToString(@"m\:ss");TimeLabel=Elapsed+" / "+Total;Position=times.TotalTime.TotalSeconds>0?times.CurrentTime.TotalSeconds/times.TotalTime.TotalSeconds:0;
             if(Environment.TickCount64-lastSaved>=3000){lastSaved=Environment.TickCount64;SaveQueue();}
-        }catch{}finally{sampling=false;}
+        }catch(Exception ex){if(stamp==generation&&!disposed)LogFailure("playback-position",ex);}finally{sampling=false;}
     }
     public Task SeekAsync(double fraction){if(reader is null||Busy)return Task.CompletedTask;return Run(async ct=>{var current=reader;if(current is null)return;bool wasPlaying=output?.PlaybackState==PlaybackState.Playing;var device=output;await Task.Run(()=>{device?.Pause();lock(current)current.CurrentTime=TimeSpan.FromSeconds(current.TotalTime.TotalSeconds*Math.Clamp(fraction,0,1));if(wasPlaying)device?.Play();},ct);Position=Math.Clamp(fraction,0,1);SaveQueue();});}
     public void Seek(double fraction)=>_=SeekAsync(fraction);
