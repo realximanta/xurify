@@ -1,0 +1,73 @@
+param([Parameter(Mandatory=$true)][string]$Version)
+$ErrorActionPreference='Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+if($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Invalid version'}
+$expected='EEE168C725A3FA6901B51B4BE4F14280679781CE'
+if($env:XURIFY_WINDOWS_CERT_THUMBPRINT -ne $expected){throw 'Publisher thumbprint configuration mismatch'}
+if(-not (Test-Path packaging/publisher.cer)){throw 'Reviewed public publisher certificate required'}
+$public=[System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificateFromFile((Resolve-Path packaging/publisher.cer).Path)
+if($public.Thumbprint -ne $expected){throw 'Public publisher certificate mismatch'}
+if(-not $env:XURIFY_WINDOWS_OAUTH_CLIENT_ID -or -not $env:XURIFY_WINDOWS_OAUTH_CLIENT_SECRET -or -not $env:WINDOWS_PFX_BASE64 -or -not $env:WINDOWS_PFX_PASSWORD){throw 'Missing owner-approved signing or OAuth configuration'}
+$generated='src/Xurify.Desktop/oauth.generated.json'
+$pfx=Join-Path $env:RUNNER_TEMP ('xurify-'+[Guid]::NewGuid().ToString('N')+'.pfx')
+$cert=$null
+$storePath="Cert:\CurrentUser\My\$expected"
+if(Test-Path $storePath){throw 'Unexpected pre-existing signing certificate'}
+function Assert-Native { if($LASTEXITCODE -ne 0){throw 'Native tool failed'} }
+try {
+  @{ClientId=$env:XURIFY_WINDOWS_OAUTH_CLIENT_ID;ClientSecret=$env:XURIFY_WINDOWS_OAUTH_CLIENT_SECRET}|ConvertTo-Json -Compress|Set-Content $generated -Encoding utf8NoBOM
+  [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:WINDOWS_PFX_BASE64))
+  $password=ConvertTo-SecureString $env:WINDOWS_PFX_PASSWORD -AsPlainText -Force
+  $certs=@(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+  $cert=$certs|Where-Object Thumbprint -eq $expected|Select-Object -First 1
+  if($certs.Count -ne 1 -or -not $cert -or -not $cert.HasPrivateKey -or [Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($public.RawData)){throw 'Signing certificate mismatch'}
+  $signtool=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+  if(-not $signtool){throw 'SignTool unavailable'}
+  function Sign-File([string]$path){
+    & $signtool.FullName sign /sha1 $expected /s My /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $path
+    Assert-Native
+    $signature=Get-AuthenticodeSignature $path
+    if(-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $expected){throw 'Authenticode signer mismatch'}
+    if($signature.Status -eq 'NotTrusted'){
+      $chain=[System.Security.Cryptography.X509Certificates.X509Chain]::new()
+      try{
+        $chain.ChainPolicy.TrustMode=[System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
+        $chain.ChainPolicy.CustomTrustStore.Add($public)|Out-Null
+        $chain.ChainPolicy.RevocationMode=[System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+        if(-not $chain.Build($signature.SignerCertificate)){throw 'Pinned certificate validation failed'}
+      }finally{$chain.Dispose()}
+      Write-Warning 'Authenticode signer is self-signed and not publicly trusted. Pinned certificate chain verified separately.'
+    }elseif($signature.Status -ne 'Valid'){throw "Authenticode verification failed: $($signature.Status)"}
+  }
+  & dotnet publish src/Xurify.Desktop/Xurify.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:Version=$Version -o out/desktop
+  Assert-Native
+  & dotnet publish src/Xurify.Installer/Xurify.Installer.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$Version -o out/installer
+  Assert-Native
+  Sign-File 'out/desktop/Xurify.Desktop.exe'
+  Sign-File 'out/installer/Xurify-Windows-Installer.exe'
+  $compiler=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+  & $compiler "/DAppVersion=$Version" "/DPublishDir=$(Join-Path (Get-Location) 'out\desktop')" packaging/Xurify.iss
+  Assert-Native
+  $setup="out/setup/Xurify-Windows-v$Version-x64-Setup.exe"
+  Sign-File $setup
+  $sha=(Get-FileHash $setup -Algorithm SHA256).Hash
+  $manifest="out/setup/Xurify-Windows-v$Version-manifest.json"
+  $payload=[ordered]@{Tag="windows-v$Version";Architecture='x64';FileName=(Split-Path $setup -Leaf);Size=(Get-Item $setup).Length;Sha256=$sha;DatabaseSchema=1}|ConvertTo-Json -Compress
+  [IO.File]::WriteAllText((Join-Path (Get-Location) $manifest),$payload,[Text.UTF8Encoding]::new($false))
+  $bytes=[IO.File]::ReadAllBytes((Join-Path (Get-Location) $manifest))
+  $rsa=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+  $key=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($public)
+  try{
+    $sig=$rsa.SignData($bytes,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    if(-not $key.VerifyData($bytes,$sig,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)){throw 'Manifest signature verification failed'}
+    [IO.File]::WriteAllBytes((Join-Path (Get-Location) "out/setup/Xurify-Windows-v$Version-manifest.sig"),$sig)
+  }finally{$rsa.Dispose();$key.Dispose()}
+  "$sha  $(Split-Path $setup -Leaf)"|Set-Content "$setup.sha256" -Encoding ascii
+  $bootstrap='out/installer/Xurify-Windows-Installer.exe'
+  "$((Get-FileHash $bootstrap -Algorithm SHA256).Hash)  Xurify-Windows-Installer.exe"|Set-Content "$bootstrap.sha256" -Encoding ascii
+}finally{
+  Remove-Item $generated,$pfx -Force -ErrorAction SilentlyContinue
+  if($certs){foreach($c in $certs){Remove-Item ("Cert:\CurrentUser\My\"+$c.Thumbprint) -Force -ErrorAction SilentlyContinue}}
+  if(Test-Path $storePath){Remove-Item $storePath -Force}
+  $public.Dispose()
+}

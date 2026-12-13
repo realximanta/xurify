@@ -1,0 +1,90 @@
+name: Windows production release
+on:
+  push:
+    tags: ['windows-v*']
+permissions:
+  contents: read
+concurrency:
+  group: windows-signing
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.ref_type == 'tag' && vars.XURIFY_WINDOWS_RELEASE_APPROVED_TAG == github.ref_name
+    runs-on: windows-2022
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag=$env:GITHUB_REF_NAME
+          if ($tag -notmatch '^windows-v(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$') { throw 'Invalid tag' }
+          $head=(git rev-parse HEAD).Trim()
+          $main=(git rev-parse origin/main).Trim()
+          if ($head -ne $main) { throw 'Release must target reviewed main tip' }
+          $releases=gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify release history' }
+          $version=[Version]$tag.Substring(9)
+          foreach($page in $releases){foreach($r in $page){
+            if($r.tag_name -eq $tag){throw 'Release already exists'}
+            if($r.tag_name -match '^windows-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -and [Version]$r.tag_name.Substring(9) -ge $version){throw 'Release version must increase'}
+          }}
+          if (-not (Test-Path windows/packaging/publisher.cer)) { throw 'Public publisher certificate missing' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        run: ./windows/scripts/verify.ps1
+  release:
+    needs: validate
+    if: vars.XURIFY_WINDOWS_RELEASE_APPROVED_TAG == github.ref_name
+    environment: windows-release-signing
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - shell: pwsh
+        run: |
+          cd windows
+          dotnet restore Xurify.Windows.slnx -r win-x64 --locked-mode -p:SelfContained=true
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          }
+      - name: Sign and verify approved package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          XURIFY_WINDOWS_OAUTH_CLIENT_SECRET: ${{ secrets.XURIFY_WINDOWS_OAUTH_CLIENT_SECRET }}
+          XURIFY_WINDOWS_OAUTH_CLIENT_ID: ${{ vars.XURIFY_WINDOWS_OAUTH_CLIENT_ID }}
+          XURIFY_WINDOWS_CERT_THUMBPRINT: ${{ vars.XURIFY_WINDOWS_CERT_THUMBPRINT }}
+        run: ./windows/scripts/sign.ps1 -Version $env:VERSION
+      - name: Publish only verified Windows assets, not repository-wide latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          $tag=$env:GITHUB_REF_NAME
+          $base="windows/out/setup/Xurify-Windows-v$env:VERSION"
+          $assets=@("$base-x64-Setup.exe","$base-x64-Setup.exe.sha256","$base-manifest.json","$base-manifest.sig")
+          foreach($a in $assets){if(-not (Test-Path $a)){throw 'Required asset missing'}}
+          gh release create $tag @assets --verify-tag --latest=false --title "Xurify Windows $env:VERSION" --notes "Windows x64. Self-signed publisher; Windows public trust and SmartScreen warnings are separate from the signed manifest."
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }

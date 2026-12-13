@@ -1,0 +1,69 @@
+name: Windows CI
+on:
+  pull_request:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows-*.yml']
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows-*.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Restore, compile, test and audit
+        shell: pwsh
+        run: ./windows/scripts/verify.ps1 -AllowInitialLockGeneration
+      - name: Preserve compiler-resolved locks for initial review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-lockfiles
+          path: |
+            windows/src/**/packages.lock.json
+            windows/tests/**/packages.lock.json
+          if-no-files-found: warn
+      - name: Install Inno Setup if required
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Publish unsigned synthetic packages
+        shell: pwsh
+        run: ./windows/scripts/package.ps1
+      - name: UI, install and uninstall smoke
+        shell: pwsh
+        run: ./windows/scripts/smoke.ps1
+      - name: Preserve actual test and UI evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-verification
+          path: |
+            windows/tests/**/TestResults/*.trx
+            windows/out/screenshots/*.png
+          if-no-files-found: warn
+      - name: Require tracked lockfiles
+        shell: pwsh
+        run: |
+          foreach ($p in Get-ChildItem windows/src,windows/tests -Recurse -Filter *.csproj) {
+            $path=Join-Path $p.DirectoryName packages.lock.json
+            git ls-files --error-unmatch -- $path
+            if ($LASTEXITCODE -ne 0) { throw 'Commit genuine generated lockfiles before acceptance' }
+          }
+          git diff --exit-code -- windows
+          if ($LASTEXITCODE -ne 0) { throw 'Lockfile drift' }
