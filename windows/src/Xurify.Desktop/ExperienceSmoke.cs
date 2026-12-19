@@ -60,6 +60,24 @@ internal static class ExperienceSmoke{
             await Capture(picker,Path.Combine(output,"folder-selector.png"));Click(ButtonFor(picker,"Use this folder"));
             await Settled(vm);Require(vm.Screen=="all"&&vm.Rows.Count==3,"recursive sync");
             await Capture(window,Path.Combine(output,"all-songs.png"));
+            // Exercise the same shortcut dispatcher as the real KeyDown handler; no injected OS keys.
+            window.Activate();
+            Require(!window.HandlePlayerShortcut(Key.F,ModifierKeys.None)&&vm.Screen=="all","plain F must not navigate");
+            Require(window.HandlePlayerShortcut(Key.F,ModifierKeys.Control)&&vm.Screen=="search","Ctrl+F navigates to Search");
+            await window.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var searchBox=window.LibrarySearchBox;
+            Require(searchBox.IsVisible,"search field is visible");
+            bool activeSearchWindow=window.IsActive;
+            if(activeSearchWindow)Require(searchBox.IsKeyboardFocused,"Ctrl+F focuses the search field");
+            searchBox.SetCurrentValue(TextBox.TextProperty,"Morning");
+            Require(vm.Search=="Morning"&&vm.Heading=="Search Google Drive"&&vm.Rows.Count==1&&vm.Rows[0].Track?.Id=="track-1","typed query searches only the Drive library");
+            searchBox.Select(2,0);
+            Require(window.HandlePlayerShortcut(Key.F,ModifierKeys.Control),"second Ctrl+F is handled");
+            await window.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Require(vm.Search=="Morning","second Ctrl+F preserves query");
+            activeSearchWindow=activeSearchWindow&&window.IsActive;
+            if(activeSearchWindow)Require(searchBox.IsKeyboardFocused&&searchBox.SelectedText=="Morning","second Ctrl+F selects the query");
+            await Navigate(window,vm,"all");
             // Real VM queue/decoder/output pipeline. A sample-consuming output is used only on a runner without a WaveOut device.
             Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.HasPlayback&&vm.IsActuallyPlaying&&vm.DurationSeconds>10,"start cloud playback");
             string first=vm.PlayingTrackId!;Require(fixture.RangeRequests>0,"authenticated media ranges");
@@ -82,8 +100,57 @@ internal static class ExperienceSmoke{
             string imported=Path.Combine(data,"Imported synthetic.wav");fixture.CopyLocalFixture(imported);await vm.ImportPathsAsync([imported]);Require(vm.Screen=="local"&&vm.Rows.Count==5,"local import");Click(ButtonFor(window,"Play all"));await Settled(vm);Require(vm.IsActuallyPlaying&&vm.Rows.Any(x=>x.Track?.Id==vm.PlayingTrackId),"local playback");
             window.WindowState=WindowState.Maximized;await Task.Delay(300);await Capture(window,Path.Combine(output,"maximized.png"));
             window.WindowState=WindowState.Normal;window.Width=800;window.Height=560;await Task.Delay(200);await Capture(window,Path.Combine(output,"compact.png"));
-            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",localImport="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),softwareMute=physicalDevice?"requires audible owner verification":"passed sample silence check",taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
+            // Reopen from disk with fresh services and no seed, decoder, token or in-memory queue.
+            // An isolated WPF window/VM restart in one process; not a reboot or a live-account test.
+            await vm.ShutdownAsync();window.Close();window=null;vm=null;
+            var offlineAuth=new UnavailableNetwork();var offlineDrive=new UnavailableNetwork();
+            vm=new PlayerViewModel(data,true,false,offlineAuth,offlineDrive,factory);
+            window=new MainWindow(vm,true);Application.Current.MainWindow=window;window.Show();
+            Require(vm.Connected&&vm.HasRoot&&!vm.HasPlayback,"persisted fixture account and folder, no autoplay");
+            // Previous session ended on its local queue; restart must restore the Drive account's queue.
+            Require(vm.PlayingTrackId==first,"restored selected account queue, not the last local queue");
+            await vm.ToggleCommand.ExecuteAsync(null);
+            Require(vm.IsActuallyPlaying&&vm.PlayingTrackId==first&&vm.DurationSeconds>10,"restored download plays offline");
+            await Navigate(window,vm,"downloads");
+            Require(vm.Rows.Count==1&&vm.Rows[0].Track?.Id==first,"only the downloaded fixture is listed");
+            await Navigate(window,vm,"local");
+            Require(window.HandlePlayerShortcut(Key.F,ModifierKeys.Control)&&vm.Heading=="Search local music","search keeps local scope with a connected account");
+            window.LibrarySearchBox.SetCurrentValue(TextBox.TextProperty,"Imported synthetic");
+            Require(vm.Rows.Count==1&&vm.Rows[0].Track?.LocalPath==imported,"local search returns the imported file");
+            await Navigate(window,vm,"local");
+            vm.Selected=vm.Rows.Single(x=>x.Track?.LocalPath==imported);
+            string localId=vm.Selected.Track!.Id;
+            await vm.PlayCommand.ExecuteAsync(null);
+            Require(vm.IsActuallyPlaying&&vm.PlayingTrackId==localId&&localId!=first&&vm.DurationSeconds>10,"imported local file plays after restart");
+            vm.ShuffleCommand.Execute(null);
+            await vm.NextCommand.ExecuteAsync(null);string? shuffled=vm.PlayingTrackId;
+            Require(vm.IsActuallyPlaying&&shuffled is not null&&shuffled!=localId,"shuffle advances to a different track");
+            await vm.PreviousCommand.ExecuteAsync(null);
+            Require(vm.IsActuallyPlaying&&vm.PlayingTrackId==localId,"shuffle Previous retraces actual playback");
+            await vm.NextCommand.ExecuteAsync(null);
+            Require(vm.IsActuallyPlaying&&vm.PlayingTrackId==shuffled,"shuffle Next follows the same trail");
+
+            // Flip one byte of our temporary downloaded WAV, preserving its length and sidecar.
+            // Play from All Songs (not only Downloads) so a network fallback would be observable.
+            await Navigate(window,vm,"all");
+            vm.Selected=vm.Rows.Single(x=>x.Track?.Id==first);
+            string? cached=await new OfflineStore(Path.Combine(data,"downloads")).Verify(account.Key,vm.Selected.Track!,CancellationToken.None);
+            if(cached is null)throw new InvalidOperationException("Missing synthetic offline fixture.");
+            using(var file=File.Open(cached,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+                file.Position=file.Length-1;int last=file.ReadByte();file.Position=file.Length-1;file.WriteByte((byte)(last^0xff));
+            }
+            await vm.PlayCommand.ExecuteAsync(null);
+            Require(!vm.HasPlayback&&vm.Status.Contains("Download again",StringComparison.OrdinalIgnoreCase),"damaged download gives actionable error");
+            Require(offlineAuth.Attempts==0&&offlineDrive.Attempts==0,"offline restore, local playback and damaged download never requested network");
+            File.WriteAllText(Path.Combine(output,"experience-results.json"),JsonSerializer.Serialize(new{account="synthetic DPAPI grant; no live OAuth",folderSelection="passed",searchShortcut="shared WPF handler: navigation, filtering and retained query",searchKeyboardFocus=activeSearchWindow?"field focus and selection passed":"not verified; no active foreground window",recursiveSync="passed",authenticatedRanges=fixture.RangeRequests,cloudPlayback="passed",pause="passed",seek="passed",resume="passed",skip="passed",previous="passed",offlinePlayback="passed",offlineRestore="fresh window and services, account queue, downloaded and imported tracks; no live account",offlineOAuthRequests=offlineAuth.Attempts,offlineDriveRequests=offlineDrive.Attempts,damagedDownload="stopped with repair guidance and no network",shuffleHistory="Previous and Next retraced played IDs",localImport="passed",localPlayback="passed",playlist="passed",output=physicalDevice?"WaveOutEvent opened on hosted runner; audibility unverified":"sample-consuming CI-only output; no WaveOut device",decodedSampleBytes=probes.Sum(p=>p.BytesRead),softwareMute=physicalDevice?"requires audible owner verification":"passed sample silence check",taskbarPositions="physical Windows acceptance required"},new JsonSerializerOptions{WriteIndented=true}));
         }finally{if(vm is not null)await vm.ShutdownAsync();window?.Close();try{Directory.Delete(root,true);}catch(IOException){}}
+    }
+    sealed class UnavailableNetwork:HttpMessageHandler{
+        int attempts;
+        internal int Attempts=>Volatile.Read(ref attempts);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct){
+            Interlocked.Increment(ref attempts);throw new HttpRequestException("Network disabled in restart fixture.");
+        }
     }
     sealed class SyntheticOAuth:HttpMessageHandler{
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>Task.FromResult(Json(request.RequestUri!.Host=="oauth2.googleapis.com"?new{access_token="synthetic-access",expires_in=3600}: (object)new{user=new{permissionId="synthetic-permission",emailAddress="fixture@example.invalid"}}));

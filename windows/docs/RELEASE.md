@@ -12,9 +12,31 @@ The new names are deliberately not the prior repository secret names. After copy
 
 ## Release approval and verification
 1. Confirm exact-head Windows CI and Android regression CI, inspect actual screenshots and decoder evidence, and complete the remaining implementation/physical acceptance checks before approving a release. Leave all approval variables unset until authorization.
-2. Only after review and explicit internal signing authorization, merge the reviewed PR, set XURIFY_WINDOWS_INTERNAL_APPROVED_SHA to the exact reviewed main commit, dispatch Windows internal signed installer on main with that SHA. Approve the protected environment. Retrieve artifact; clear approval variable. Public-repository artifacts are not confidential. No production release/tag needed.
+2. For an internal, exact-head candidate, follow the instructions below. A successful unsigned CI run is **not** a signed installer, and a signed internal candidate is **not** a published release.
 3. For approved Windows production release only, set XURIFY_WINDOWS_RELEASE_APPROVED_TAG=windows-v1.0.0; push the exact reviewed main tag. The workflow verifies version/history, runs tests, signs, verifies and publishes the four versioned setup assets only. Clear approval.
 4. Separately authorize bootstrapper tag installer-v1.0.0 with XURIFY_WINDOWS_BOOTSTRAPPER_APPROVED_TAG, after independent bootstrapper acceptance. The bootstrapper release produces the signed EXE, SHA-256 and detached RSA signature over exact executable bytes. Never create an empty release or overwrite existing releases. All Windows/installer releases use --latest=false. Do not create tags or approval variables without owner authorization.
+
+## Internal candidate: skipped is not failed, and green is not signed
+
+1. Open [Windows internal signed installer](https://github.com/realximanta/xurify/actions/workflows/windows-internal.yml) and inspect both jobs. In [run 49152247154](https://github.com/realximanta/xurify/actions/runs/49152247154) and [run 49152356838](https://github.com/realximanta/xurify/actions/runs/49152356838), **verify** and **sign** were both skipped. No signing step ran and no installer was produced. That pattern points to the workflow's branch/SHA gate, not a bad certificate, SDK, or installer script. The run alone does not tell you which value was missing or different. If **verify** failed instead, inspect its first failing step; if **sign** is waiting, check the protected environment review.
+2. Review the proposed commit on `main`, copy its full 40-character SHA from [main history](https://github.com/realximanta/xurify/commits/main/), and check CI for **that** source. First obtain explicit owner approval for that SHA **and** for uploading the output to this public repository's Actions artifacts. One-day retention and an “internal” filename do not restrict a download to the owner. Do not use this workflow for owner-only delivery.
+3. Once authorized, go to **Settings → Secrets and variables → Actions → Variables** and set the **repository variable** `XURIFY_WINDOWS_INTERNAL_APPROVED_SHA` to that SHA. Open the workflow, choose **Run workflow**, select branch **main**, and paste the identical full SHA in **Exact reviewed main commit SHA**. The [workflow](../../.github/workflows/windows-internal.yml) requires the input and repository variable to equal the actual run's `github.sha` on `refs/heads/main`. An environment variable of that name cannot open the first job. If main advanced, stop, review the new SHA, and obtain fresh approval rather than reusing the old one.
+4. After **verify** passes, confirm the run and SHA in **Review deployments** and authorize `windows-internal-signing` only for the approved build. After the run, clear the repository approval variable, including if the run failed or was cancelled. Neither a tag nor a public release is needed.
+5. On success, download **windows-internal-signed** from the run summary. For this candidate use the **versioned direct installer** (currently `Xurify-Windows-v1.0.0-x64-Setup.exe`), not `Xurify-Windows-Installer.exe`. The latter is a bootstrapper for the *published* Windows release catalog; an empty catalog before the first Windows release is expected. No new artifact means no new installer. See [physical acceptance](TESTING.md#physical-windows-10-acceptance).
+
+### Identify the build you actually have
+
+Record the full run SHA, run URL, artifact name, exact setup filename, and its SHA-256. A later build can reuse the same 1.0.0 filename; the name alone is not provenance. In PowerShell, from the extracted directory containing the setup and its matching checksum:
+
+```powershell
+$setup = Get-Item '.\Xurify-Windows-v1.0.0-x64-Setup.exe'
+$expected = ((Get-Content -LiteralPath ($setup.FullName + '.sha256') -Raw).Trim() -split '\s+')[0]
+$actual = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash
+if ($expected -notmatch '^[0-9A-Fa-f]{64}$' -or $actual -ne $expected) { throw 'Setup checksum mismatch; do not run.' }
+$actual
+```
+
+This detects a wrong or damaged file, not a forged file accompanied by its own checksum. Use the trusted run, successful signing evidence for the exact binary, and the publisher policy below. Stop on signer/pin/timestamp discrepancies; do not import a root or disable security warnings to make a test pass.
 
 ## Publisher pin and trust
 DER SHA-1 EEE168C725A3FA6901B51B4BE4F14280679781CE; SHA-256 3EE94D642181419EADFAE0D97B0E7CDC4BE6678541E81211EE221280B10814C3; RSA 3072, CN=Xurify, code signing EKU, expiry 2029-12-13 08:34:56 UTC. No trust-store root import. Windows may display SmartScreen warnings. The installer and signing script independently verify the PE Authenticode policy/digest via Windows WinVerifyTrust and exact signer pin. The signed manifest uses RSA SHA-256 PKCS#1 v1.5 over original JSON bytes and exact size/hash, separate from chain trust. The direct setup invokes a native guard that reads SQLite user_version, installed version and app mutex. No silent downgrade or automatic data deletion.

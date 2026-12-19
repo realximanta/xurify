@@ -1,6 +1,13 @@
 # Windows implementation status — 2026-12-13
 Owner physically installed the signed internal Windows build and rejected its utility-style UI. This branch is the requested experience overhaul; no new signing, release/tag, website deployment or Cloud changes.
 
+## What is ready to test?
+
+- The experience overhaul ([PR #16](https://github.com/realximanta/xurify/pull/16)) landed on main at `5bdf093172723db5f0aadbe974e22c4de1abc512`. Its [Windows CI](https://github.com/realximanta/xurify/actions/runs/49147542830) passed compilation, tests, unsigned packaging and smoke checks. [Screenshots and test reports](https://github.com/realximanta/xurify/actions/runs/49147542830/artifacts/16690745667) are evidence, not an installer.
+- CI used synthetic Google responses and, because no Windows audio device was available, a sample-consuming test output. It did not verify audible playback or a real Google account.
+- Both newer [first](https://github.com/realximanta/xurify/actions/runs/49152247154) and [second](https://github.com/realximanta/xurify/actions/runs/49152356838) internal-installer attempts skipped both jobs and made no artifact. No signing error was reached. See the [release guide](RELEASE.md) for the exact-SHA approval gate and delivery restrictions.
+- A signed candidate and a physical Windows 10 22H2 x64 run with real Drive and speakers remain separate owner acceptance steps.
+
 ## Verified hosted history
 - 49089367786: genuine locks generated; NETSDK1134 solution RID build failure.
 - 49102822028 at 5cf0a2e: framework-dependent locked restore/compile/audit, 8/8 tests; superseded during packaging.
@@ -18,7 +25,7 @@ Owner-provided public CER committed at da5a5f5. Independently matched exact SHA-
 ## Remaining limitations
 Format support depends on actual decoder results and installed Windows media components; only declared results should be reported. Some compressed containers may require bounded full-file fallback; Ogg/FLAC/AAC cannot be promised without evidence. No real OAuth/account data on CI. Background sync only while app runs; device-local state only. Local music references originals, rather than copying files. No forensic erasure guarantee. Physical SMTC/tray/DPI, Google refresh/revocation, offline data integrity under real interruption, and signed production package acceptance remain. Verify all exact-head automated results before marking ready. See ARCHITECTURE.md, TESTING.md and RELEASE.md.
 
-## Experience overhaul (pending exact-head CI)
+## Experience overhaul (historical implementation notes)
 - Rebuilt native shell, contextual actions, distinct navigation, standard Windows captions and responsive playback bar.
 - Automatic first-time folder chooser after verified OAuth, breadcrumb navigation, recursive progress, accurate callback page after DPAPI storage, sanitized stage/error diagnostics.
 - Official waveform ICO in 16/24/32/48/64/128/256, executable and tray resources and Inno imagery.
