@@ -125,3 +125,8 @@ Owner rejected initial physically installed Windows internal UI and requested ov
 Verified NAudio 2.2.1 source: WaveOutEvent.Volume invokes waveOutSetVolume before initialization if used as an object initializer. Windows overhaul replaces that defect with synchronized software gain and explicit native Init, plus a sample-silence regression. Loopback HTTP test also caught escaped CRLF; corrected. Exact-head CI evidence required.
 
 Actual screenshot review of artifact 16690430782 (run 49146858972): desktop/onboarding/connected/folder/home/all/albums/playlist/active/settings/installer/maximized/compact captures inspected. Fixed lime button contrast, themed scrollbars/sliders/checks, distinct connected Home, playlist counts, seek thumb updates and smoke PNG absolute-path issue; strengthened offline reopen assertion and local import acceptance. Earlier smoke wrapper failed before direct setup/install regression. No owner approval or merge.
+
+
+## Windows follow-up — 2026-12-19
+
+The Android release and Windows installer are separate. Windows overhaul PR #16 merged at `5bdf093`, with exact source tested in Windows CI 49147542830. The evidence is synthetic Drive and decoded samples, not audible playback on the owner’s PC. Two subsequent manual internal Windows dispatches skipped verification and signing before producing anything. Preserve the reviewed-main SHA gate and protected approval. The public repository's Actions artifacts are not a confidential delivery path. No signed Windows installer or public release was generated in this follow-up. See `windows/docs/STATUS.md` for source, CI and owner-device acceptance.

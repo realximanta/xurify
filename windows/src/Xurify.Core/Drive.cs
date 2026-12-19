@@ -6,31 +6,93 @@ public sealed class Drive : IDisposable
 {
     readonly IDriveAuthorization oauth;
     readonly HttpClient http;
+    readonly TimeProvider clock;
     const string Base="https://www.googleapis.com/drive/v3/";
-    public Drive(IDriveAuthorization oauth,HttpMessageHandler? handler=null){this.oauth=oauth;http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};}
-    async Task<HttpResponseMessage> Get(string account,string path,CancellationToken ct,long? start=null,long? end=null)
+    const int MaxAttempts = 4;
+    static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(20);
+
+    public Drive(IDriveAuthorization oauth, HttpMessageHandler? handler = null, TimeProvider? clock = null)
     {
-        bool refreshed=false;
-        for(int attempt=0;attempt<4;attempt++){
-            using var req=new HttpRequestMessage(HttpMethod.Get,Base+path);
-            req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",await oauth.TokenAsync(account,ct));
-            if(start.HasValue)req.Headers.Range=new RangeHeaderValue(start,end);
-            var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
-            if(response.IsSuccessStatusCode)return response;
-            var status=response.StatusCode;var retry=response.Headers.RetryAfter?.Delta;response.Dispose();
-            if(status==HttpStatusCode.Unauthorized&&!refreshed){await oauth.TokenAsync(account,ct,true);refreshed=true;continue;}
-            if((int)status==429||(int)status>=500){await Task.Delay(retry.HasValue?TimeSpan.FromSeconds(Math.Clamp(retry.Value.TotalSeconds,1,20)):TimeSpan.FromSeconds(1<<attempt),ct);continue;}
-            throw new IOException("Drive request failed ("+(int)status+").");
+        this.oauth = oauth;
+        this.clock = clock ?? TimeProvider.System;
+        http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(45) };
+    }
+
+    static bool Transient(HttpRequestError error) => error is HttpRequestError.NameResolutionError
+        or HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded;
+    static bool Transient(HttpStatusCode status) => status is HttpStatusCode.RequestTimeout
+        or HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+        or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+    static IOException TransportError() => new("Drive connection failed. Check your connection and try again.");
+
+    // Only replay read-only GETs. Each attempt owns a fresh response and an unshared read buffer;
+    // identity checks, OAuth exchanges, validation failures and local writes are never replayed here.
+    async Task<T> Get<T>(string account, string path, CancellationToken ct,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, long? start = null, long? end = null)
+    {
+        bool refreshNext = false, refreshed = false;
+        for (int attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var req = new HttpRequestMessage(HttpMethod.Get, Base + path);
+            string token;
+            try { token = await oauth.TokenAsync(account, ct, refreshNext); }
+            catch (HttpRequestException) { ct.ThrowIfCancellationRequested(); throw TransportError(); }
+            catch (HttpIOException) { ct.ThrowIfCancellationRequested(); throw TransportError(); }
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            refreshNext = false;
+            if (start.HasValue) req.Headers.Range = new RangeHeaderValue(start, end);
+            TimeSpan wait = TimeSpan.FromSeconds(1 << attempt);
+            try
+            {
+                using var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (response.IsSuccessStatusCode) return await read(response, ct);
+                var status = response.StatusCode;
+                if (status == HttpStatusCode.Unauthorized && !refreshed && attempt + 1 < MaxAttempts)
+                {
+                    refreshNext = refreshed = true;
+                    continue;
+                }
+                if (!Transient(status) || attempt + 1 == MaxAttempts)
+                    throw new IOException($"Drive request failed ({(int)status}).");
+                var retry = response.Headers.RetryAfter;
+                var suggested = retry?.Delta ?? (retry?.Date - clock.GetUtcNow());
+                if (suggested.HasValue)
+                {
+                    // Respect the server's minimum without pinning a UI action indefinitely.
+                    if (suggested.Value > MaxRetryDelay) throw new IOException("Drive is busy. Try again later.");
+                    wait = suggested.Value > TimeSpan.Zero ? suggested.Value : TimeSpan.Zero;
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Transient(ex.HttpRequestError) || attempt + 1 == MaxAttempts) throw TransportError();
+            }
+            catch (HttpIOException ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Transient(ex.HttpRequestError) || attempt + 1 == MaxAttempts) throw TransportError();
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // HttpClient's individual timeout, not the caller's cancellation or the outer deadline.
+                if (attempt + 1 == MaxAttempts) throw TransportError();
+            }
+            await Task.Delay(wait, clock, ct);
         }
-        throw new IOException("Drive retry limit reached.");
+        throw TransportError();
     }
     static string E(string s)=>Uri.EscapeDataString(s);
     async Task<JsonDocument> Json(string account,string path,CancellationToken ct)
     {
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));ct=deadline.Token;
-        using var response=await Get(account,path,ct); using var stream=await response.Content.ReadAsStreamAsync(ct);using var output=new MemoryStream();
-        var buffer=new byte[8192];int n;while((n=await stream.ReadAsync(buffer,ct))>0){if(output.Length+n>8*1024*1024)throw new IOException("Drive metadata response too large.");output.Write(buffer,0,n);}
-        return JsonDocument.Parse(output.ToArray());
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        return await Get(account,path,deadline.Token,async (response,token)=>{
+            using var stream=await response.Content.ReadAsStreamAsync(token);using var output=new MemoryStream();
+            var buffer=new byte[8192];int n;while((n=await stream.ReadAsync(buffer,token))>0){if(output.Length+n>8*1024*1024)throw new IOException("Drive metadata response too large.");output.Write(buffer,0,n);}
+            try{return JsonDocument.Parse(output.ToArray());}
+            catch(JsonException){throw new IOException("Invalid Drive metadata response.");}
+        });
     }
     public Task<Folder> Root(string account,CancellationToken ct)=>FolderDetails(account,"root",ct);
     public async Task<Folder> FolderDetails(string account,string id,CancellationToken ct){using var d=await Json(account,"files/"+Identity.SafeId(id)+"?fields=id,name,mimeType,trashed",ct);var x=d.RootElement;if(x.GetProperty("mimeType").GetString()!=FolderMime||x.GetProperty("trashed").GetBoolean())throw new IOException("Folder is not available.");return new(Identity.SafeId(x.GetProperty("id").GetString()!),x.GetProperty("name").GetString()!);}
@@ -74,11 +136,12 @@ public sealed class Drive : IDisposable
         if(start<0||count<1||count>1024*1024||start>=track.Size)throw new ArgumentOutOfRangeException(nameof(start));
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(60));ct=deadline.Token;
         var end=Math.Min(track.Size-1,start+count-1);
-        using var response=await Get(account,"files/"+Identity.SafeId(track.Id)+"?alt=media",ct,start,end);
-        var range=response.Content.Headers.ContentRange;
-        if(response.StatusCode!=HttpStatusCode.PartialContent||range?.From!=start||range.To!=end||range.Length!=track.Size)throw new IOException("Invalid media range.");
-        int expected=checked((int)(end-start+1));var bytes=new byte[expected];using var stream=await response.Content.ReadAsStreamAsync(ct);
-        await stream.ReadExactlyAsync(bytes,ct);if(await stream.ReadAsync(new byte[1],ct)!=0)throw new IOException("Oversized media range.");return bytes;
+        return await Get(account,"files/"+Identity.SafeId(track.Id)+"?alt=media",ct,async (response,token)=>{
+            var range=response.Content.Headers.ContentRange;
+            if(response.StatusCode!=HttpStatusCode.PartialContent||range?.From!=start||range.To!=end||range.Length!=track.Size)throw new IOException("Invalid media range.");
+            int expected=checked((int)(end-start+1));var bytes=new byte[expected];using var stream=await response.Content.ReadAsStreamAsync(token);
+            await stream.ReadExactlyAsync(bytes,token);if(await stream.ReadAsync(new byte[1],token)!=0)throw new IOException("Oversized media range.");return bytes;
+        },start,end);
     }
     public async Task Download(string account,Track track,string path,IProgress<double>? progress,CancellationToken ct)
     {

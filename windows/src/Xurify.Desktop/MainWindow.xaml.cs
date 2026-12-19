@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Xurify.Core;
 namespace Xurify.Desktop;
 public partial class MainWindow:Window
@@ -12,7 +13,13 @@ public partial class MainWindow:Window
     public MainWindow(PlayerViewModel vm,bool smoke=false){
         InitializeComponent();this.vm=vm;this.smoke=smoke;DataContext=vm;
         SourceInitialized+=(_,_)=>ApplyNativeCaption();
-        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(PlayerViewModel.Screen)&&SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));if(e.PropertyName==nameof(PlayerViewModel.Position)&&!seeking){updatingSeek=true;try{SeekSlider.Value=vm.Position;}finally{updatingSeek=false;}}};SeekSlider.Value=vm.Position;
+        vm.PropertyChanged+=(_,e)=>{
+            if(e.PropertyName==nameof(PlayerViewModel.Screen)){
+                if(SystemParameters.ClientAreaAnimation)ContentSurface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(140)));
+                if(vm.Screen=="search")QueueSearchFocus();
+            }
+            if(e.PropertyName==nameof(PlayerViewModel.Position)&&!seeking){updatingSeek=true;try{SeekSlider.Value=vm.Position;}finally{updatingSeek=false;}}
+        };SeekSlider.Value=vm.Position;
         if(!smoke)Loaded+=(_,_)=>{if(vm.Connected&&!vm.HasRoot)vm.BrowseCommand.Execute(null);};
         if(!smoke){LoadBounds();SourceInitialized+=(_,_)=>{if(PresentationSource.FromVisual(this) is HwndSource source){source.AddHook(WindowMessage);try{systemMedia=new SystemMedia(source.Handle,vm,Dispatcher);}catch(System.Runtime.InteropServices.COMException){vm.Status="System media session unavailable; player controls remain usable.";}}};CreateTray();}
         StateChanged+=(_,_)=>{if(!smoke&&WindowState==WindowState.Minimized&&vm.MinimizeToTray)Hide();};
@@ -41,7 +48,31 @@ public partial class MainWindow:Window
     }
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
     void ApplyNativeCaption(){if(SystemParameters.HighContrast)return;int dark=1;var handle=new WindowInteropHelper(this).Handle;if(DwmSetWindowAttribute(handle,20,ref dark,4)!=0)_=DwmSetWindowAttribute(handle,19,ref dark,4);}
-    void PlayerKeyboard(object sender,KeyEventArgs e){if(Keyboard.Modifiers!=ModifierKeys.Control)return;switch(e.Key){case Key.Space:vm.ToggleCommand.Execute(null);break;case Key.F:vm.NavigateCommand.Execute("search");break;case Key.H:vm.NavigateCommand.Execute("home");break;default:return;}e.Handled=true;}
+    void QueueSearchFocus(){
+        // Screen visibility is data-bound; wait for layout before directing keyboard input.
+        _=Dispatcher.InvokeAsync(()=>{
+            if(vm.Screen=="search"&&IsActive&&LibrarySearchBox.IsVisible&&LibrarySearchBox.Focus())
+                LibrarySearchBox.SelectAll();
+        }, DispatcherPriority.Loaded);
+    }
+    void FocusLibrarySearch(){
+        if(vm.Busy)return;
+        // Navigating again clears Search. A second Ctrl+F should select, not erase, the query.
+        if(vm.Screen=="search")QueueSearchFocus();
+        else vm.NavigateCommand.Execute("search");
+    }
+    void PlayerKeyboard(object sender,KeyEventArgs e){
+        if(HandlePlayerShortcut(e.Key,Keyboard.Modifiers))e.Handled=true;
+    }
+    internal bool HandlePlayerShortcut(Key key,ModifierKeys modifiers){
+        if(modifiers!=ModifierKeys.Control)return false;
+        switch(key){
+            case Key.Space:vm.ToggleCommand.Execute(null);return true;
+            case Key.F:FocusLibrarySearch();return true;
+            case Key.H:vm.NavigateCommand.Execute("home");return true;
+            default:return false;
+        }
+    }
     void OpenRow(object sender,MouseButtonEventArgs e){if(e.OriginalSource is DependencyObject d&&FindAncestor<Button>(d) is not null)return;if(vm.OpenCommand.CanExecute(null))vm.OpenCommand.Execute(null);}
     static T? FindAncestor<T>(DependencyObject? obj) where T:DependencyObject{while(obj is not null){if(obj is T t)return t;obj=obj is System.Windows.Media.Visual?System.Windows.Media.VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj);}return null;}
     void OpenRowKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;vm.OpenCommand.Execute(null);}}

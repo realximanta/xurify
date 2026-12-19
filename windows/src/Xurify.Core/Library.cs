@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 namespace Xurify.Core;
 public sealed class Library
 {
+    const int MaxArtworkBytes = 2 * 1024 * 1024;
     readonly string connection;
     public Library(string path){connection=new SqliteConnectionStringBuilder{DataSource=path,ForeignKeys=true}.ToString();using var db=Open();using var command=db.CreateCommand();command.CommandText="PRAGMA user_version";var version=Convert.ToInt32(command.ExecuteScalar());if(version>2)throw new InvalidOperationException("Library belongs to a newer Xurify version.");if(version==0){using var tx=db.BeginTransaction();command.Transaction=tx;command.CommandText="""
 CREATE TABLE IF NOT EXISTS roots(account TEXT PRIMARY KEY,id TEXT NOT NULL,name TEXT NOT NULL);
@@ -26,11 +27,31 @@ PRAGMA user_version=1;
         using var db=Open();using var c=db.CreateCommand();c.CommandText="SELECT m.id,m.title,m.artist,m.album FROM metadata m JOIN tracks t ON t.account=m.account AND t.id=m.id AND t.revision=m.revision WHERE m.account=$a";c.Parameters.AddWithValue("$a",account);using var reader=c.ExecuteReader();var result=new Dictionary<string,MusicMetadata>();
         while(reader.Read())result[reader.GetString(0)]=new(reader.IsDBNull(1)?null:reader.GetString(1),reader.IsDBNull(2)?null:reader.GetString(2),reader.IsDBNull(3)?null:reader.GetString(3));return result;
     }
+    // Album groups are identified by the exact folder ID within an account, not by display name or tags.
+    // Pick a row ID first, so that even a sort never buffers all candidate artwork blobs.
+    public byte[]? AlbumArtwork(string account, string folderId)
+    {
+        using var db = Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT art FROM metadata WHERE rowid = (
+                SELECT m.rowid FROM tracks AS t
+                JOIN metadata AS m ON m.account = t.account AND m.id = t.id AND m.revision = t.revision
+                WHERE t.account = $account AND t.folder = $folder
+                  AND typeof(m.art) = 'blob' AND length(m.art) BETWEEN 1 AND $max
+                ORDER BY t.id LIMIT 1
+            )
+            """;
+        command.Parameters.AddWithValue("$account", account);
+        command.Parameters.AddWithValue("$folder", folderId);
+        command.Parameters.AddWithValue("$max", MaxArtworkBytes);
+        return command.ExecuteScalar() as byte[];
+    }
     public MusicMetadata? Metadata(string account,Track track){
         using var db=Open();using var c=db.CreateCommand();c.CommandText="SELECT title,artist,album,art FROM metadata WHERE account=$a AND id=$i AND revision=$r";c.Parameters.AddWithValue("$a",account);c.Parameters.AddWithValue("$i",track.Id);c.Parameters.AddWithValue("$r",track.Revision);using var reader=c.ExecuteReader();return reader.Read()?new(reader.IsDBNull(0)?null:reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1),reader.IsDBNull(2)?null:reader.GetString(2),reader.IsDBNull(3)?null:(byte[])reader.GetValue(3)):null;
     }
     public void SaveMetadata(string account,Track track,MusicMetadata data){
-        if(data.Artwork?.Length>2*1024*1024)throw new InvalidDataException("Artwork too large.");
+        if(data.Artwork?.Length>MaxArtworkBytes)throw new InvalidDataException("Artwork too large.");
         using var db=Open();Exec(db,null,"INSERT OR REPLACE INTO metadata SELECT $a,$i,$r,$t,$p,$b,$art WHERE EXISTS(SELECT 1 FROM tracks WHERE account=$a AND id=$i AND revision=$r)",("$a",account),("$i",track.Id),("$r",track.Revision),("$t",data.Title),("$p",data.Artist),("$b",data.EmbeddedAlbum),("$art",data.Artwork));
     }
     public void Favourite(string account,string id){using var db=Open();using var tx=db.BeginTransaction();using var c=db.CreateCommand();c.Transaction=tx;c.CommandText="DELETE FROM favourites WHERE account=$a AND id=$i";c.Parameters.AddWithValue("$a",account);c.Parameters.AddWithValue("$i",id);if(c.ExecuteNonQuery()==0)Exec(db,tx,"INSERT INTO favourites VALUES($a,$i)",("$a",account),("$i",id));tx.Commit();}
