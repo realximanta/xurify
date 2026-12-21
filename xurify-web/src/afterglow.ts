@@ -16,8 +16,16 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
 
   const dialog = document.createElement('dialog');
   const video = document.createElement('video');
-  if (typeof dialog.showModal !== 'function' ||
-      !video.canPlayType('video/mp4; codecs="avc1.640029, mp4a.40.2"')) return done;
+  if (typeof dialog.showModal !== 'function') return done;
+  // The original H.264/AAC film is preferred. Some Chromium/Firefox builds
+  // cannot decode AAC or H.264; the same film is available as VP9/Opus.
+  // A positive capability probe is advisory, not a guarantee of decoding.
+  const sources = [
+    {file: 'afterglow.mp4', type: 'video/mp4'},
+    {file: 'afterglow.webm', type: 'video/webm; codecs="vp9, opus"'},
+  ].filter(source => video.canPlayType(source.type) ||
+    (source.file.endsWith('.webm') && video.canPlayType('video/webm')));
+  if (!sources.length) return done;
   dialog.id = 'afterglow-intro';
   dialog.setAttribute('aria-label', 'Xurify — Afterglow product film');
   video.setAttribute('aria-label', 'Eight-second Xurify Android product film with instrumental soundtrack');
@@ -53,6 +61,9 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
   return new Promise<void>(resolve => {
     let dismissing = false;
     let finished = false;
+    let started = false;
+    let sourceIndex = 0;
+    let attempt = 0;
     let startTimer = 0, deadline = 0, fadeTimer = 0;
     const listeners = new AbortController();
     const opts = {signal: listeners.signal};
@@ -80,6 +91,21 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
       fadeTimer = window.setTimeout(cleanup, fadeMs);
     };
 
+    // Keep a single startup budget across both encodings. A decode error or
+    // unsupported source can advance to the next candidate, but never restart
+    // a film that has already begun playing. Ignore superseded play promises.
+    const nextSource = () => {
+      if (finished || dismissing) return;
+      const source = sources[sourceIndex++];
+      if (!source || started) { dismiss(true); return; }
+      const currentAttempt = ++attempt;
+      video.src = new URL(source.file, media).href;
+      void video.play().catch((error: unknown) => {
+        if (finished || dismissing || currentAttempt !== attempt) return;
+        if (error instanceof DOMException && error.name === 'NotSupportedError') nextSource();
+        else dismiss(true);
+      });
+    };
     skip.addEventListener('click', () => dismiss(), opts);
     sound.addEventListener('click', () => {
       if (dismissing) return;
@@ -90,13 +116,13 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
     }, opts);
     dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(true); }, opts);
     dialog.addEventListener('close', cleanup, opts);
-    video.addEventListener('playing', () => clearTimeout(startTimer), opts);
+    video.addEventListener('playing', () => { started = true; clearTimeout(startTimer); }, opts);
     video.addEventListener('timeupdate', () => {
       progress.max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 8;
       progress.value = video.currentTime;
     }, opts);
     video.addEventListener('ended', () => dismiss(), opts);
-    video.addEventListener('error', () => dismiss(true), opts);
+    video.addEventListener('error', () => { if (video.error) nextSource(); }, opts);
     reduced.addEventListener('change', () => { if (reduced.matches) dismiss(true); }, opts);
     window.addEventListener('pagehide', () => dismiss(true), opts);
     document.addEventListener('visibilitychange', () => { if (document.hidden) dismiss(true); }, opts);
@@ -108,8 +134,7 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
       skip.focus({preventScroll: true});
       startTimer = window.setTimeout(() => dismiss(true), startTimeoutMs);
       deadline = window.setTimeout(() => dismiss(true), overallTimeoutMs);
-      video.src = new URL('afterglow.mp4', media).href;
-      void video.play().catch(() => dismiss(true));
+      nextSource();
     } catch { cleanup(); }
   });
 }
