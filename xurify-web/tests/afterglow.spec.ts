@@ -7,6 +7,7 @@ const intro = '#afterglow-intro';
 const movie = intro + ' video';
 const key = 'xurify:afterglow:v1';
 const mediaRoute = '**/media/afterglow.{mp4,webm}';
+type IntroTrace = {endedAt: number; fadeAt: number; removedAt: number; videoTime: number; duration: number};
 
 // Keep eligibility explicit and let the browser perform genuine media decoding.
 test.beforeEach(async ({page}) => {
@@ -16,6 +17,30 @@ test.beforeEach(async ({page}) => {
 
 test('Afterglow plays original film muted, sound toggles, then fades to homepage', async ({page}, info) => {
   await page.emulateMedia({reducedMotion:'no-preference'});
+  // Record actual events at browser speed rather than polling for a transient
+  // 600ms DOM attribute with Playwright's eventual 1s backoff.
+  await page.addInitScript(() => {
+    const trace = {endedAt:0,fadeAt:0,removedAt:0,videoTime:0,duration:0};
+    Object.defineProperty(window,'__afterglowTrace',{value:trace});
+    document.addEventListener('ended',event=>{
+      const video = event.target;
+      if (video instanceof HTMLVideoElement && video.closest('#afterglow-intro')) {
+        trace.endedAt=performance.now(); trace.videoTime=video.currentTime; trace.duration=video.duration;
+      }
+    },true);
+    const observer = new MutationObserver(records=>{
+      for (const record of records) {
+        if (record.attributeName==='data-dismissing' &&
+            record.target instanceof HTMLElement && record.target.id==='afterglow-intro') {
+          trace.fadeAt ||= performance.now();
+        }
+      }
+      if (trace.fadeAt && !document.getElementById('afterglow-intro')) {
+        trace.removedAt=performance.now(); observer.disconnect();
+      }
+    });
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['data-dismissing']});
+  });
   await page.goto(home,{waitUntil:'domcontentloaded'});
   const capabilities = await page.evaluate(() => {
     const video = document.createElement('video');
@@ -39,9 +64,18 @@ test('Afterglow plays original film muted, sound toggles, then fades to homepage
   await page.getByRole('button',{name:'Sound',exact:true}).click();
   await expect.poll(()=>page.locator(movie).evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(1.5);
   await info.attach('afterglow-intro-'+info.project.name,{body:await page.screenshot(),contentType:'image/png'});
-  await expect(page.locator(intro)).toHaveAttribute('data-dismissing','',{timeout:15000});
-  await info.attach('afterglow-fade-'+info.project.name,{body:await page.screenshot(),contentType:'image/png'});
+  const readTrace = () => page.evaluate(() => Object.getOwnPropertyDescriptor(window,'__afterglowTrace')!.value as IntroTrace);
+  await expect.poll(async()=> (await readTrace()).fadeAt,{timeout:15000,intervals:[50,100,100]}).toBeGreaterThan(0);
+  if (await page.locator(intro+'[data-dismissing]').count()) {
+    await info.attach('afterglow-fade-'+info.project.name,{body:await page.screenshot(),contentType:'image/png'});
+  }
   await expect(page.locator(intro)).toHaveCount(0);
+  const trace = await readTrace();
+  expect(trace.endedAt).toBeGreaterThan(0);
+  expect(trace.videoTime).toBeCloseTo(trace.duration,1);
+  expect(trace.fadeAt).toBeGreaterThanOrEqual(trace.endedAt);
+  expect(trace.removedAt-trace.fadeAt).toBeGreaterThanOrEqual(500);
+  console.log('Afterglow natural completion',info.project.name,JSON.stringify(trace));
   await expect(page.locator('html')).not.toHaveClass(/afterglow-active/);
   await expect(page.locator('h1')).toContainText('Music');
   await expect(page.locator('#wave-stage')).toHaveClass(/enhanced/,{timeout:20000});
