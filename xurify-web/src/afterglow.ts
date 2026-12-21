@@ -17,7 +17,7 @@ export function playAfterglow(isHome: boolean, reduced: MediaQueryList): Promise
   const dialog = document.createElement('dialog');
   const video = document.createElement('video');
   if (typeof dialog.showModal !== 'function' ||
-      !video.canPlayType('video/mp4; codecs="avc1.640028, mp4a.40.2"')) return done;
+      !video.canPlayType('video/mp4; codecs="avc1.640029, mp4a.40.2"')) return done;
   dialog.id = 'afterglow-intro';
   dialog.setAttribute('aria-label', 'Xurify — Afterglow product film');
   video.setAttribute('aria-label', 'Eight-second Xurify Android product film with instrumental soundtrack');

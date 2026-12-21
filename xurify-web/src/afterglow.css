@@ -10,7 +10,7 @@
 #afterglow-intro[open] { display: grid; place-items: center; }
 #afterglow-intro[data-dismissing] { opacity: 0; }
 html.afterglow-active, html.afterglow-active body { overflow: hidden; overscroll-behavior: none; }
-#afterglow-intro video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#afterglow-intro video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .afterglow-controls {
   position: absolute; inset: auto max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
