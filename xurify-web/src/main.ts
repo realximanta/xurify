@@ -1,6 +1,8 @@
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/manrope';
 import './fonts.css';
+import './afterglow.css';
+import {playAfterglow} from './afterglow';
 
 const screen = document.querySelector<HTMLImageElement>('.handset img');
 const controls = document.querySelector<HTMLElement>('.switch');
@@ -31,13 +33,15 @@ let stop: (() => void) | undefined;
 let loading = false;
 let inView = false;
 let active = true;
+let introPending = true;
+void playAfterglow(!!stage, reduced).finally(() => { introPending = false; void start(); });
 function cleanup() { stop?.(); stop = undefined; }
 async function start() {
-  if (!stage || !active || reduced.matches || !inView || stop || loading) return;
+  if (!stage || introPending || !active || reduced.matches || !inView || stop || loading) return;
   loading = true;
   try {
     const module = await import('./motion');
-    if (active && !reduced.matches && inView) stop = module.mount(stage, reduced);
+    if (active && !introPending && !reduced.matches && inView) stop = module.mount(stage, reduced);
   } catch { /* the static artwork remains */ }
   finally { loading = false; }
 }

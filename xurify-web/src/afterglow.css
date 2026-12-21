@@ -1,0 +1,30 @@
+
+/* Afterglow is a progressive enhancement; the static homepage is untouched. */
+#afterglow-intro {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+  width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none;
+  overflow: hidden; background: #000; color: #f2f5ee; opacity: 1;
+  transition: opacity 600ms ease; isolation: isolate;
+}
+#afterglow-intro::backdrop { background: transparent; }
+#afterglow-intro[open] { display: grid; place-items: center; }
+#afterglow-intro[data-dismissing] { opacity: 0; }
+html.afterglow-active, html.afterglow-active body { overflow: hidden; overscroll-behavior: none; }
+#afterglow-intro video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.afterglow-controls {
+  position: absolute; inset: auto max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  pointer-events: none;
+}
+.afterglow-controls button {
+  pointer-events: auto; min-height: 44px; border: 1px solid #ffffff40; border-radius: 999px;
+  padding: 10px 16px; background: #080808e6; color: #f2f5ee; cursor: pointer; font: inherit;
+  font-size: 13px; white-space: nowrap;
+}
+.afterglow-controls button:hover { border-color: #a3e635; color: #a3e635; }
+.afterglow-controls button:focus-visible { outline: 2px solid #a3e635; outline-offset: 3px; }
+.afterglow-progress { position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: #ffffff24; border: 0; appearance: none; }
+.afterglow-progress::-webkit-progress-bar { background: #ffffff24; }
+.afterglow-progress::-webkit-progress-value { background: #a3e635; }
+.afterglow-progress::-moz-progress-bar { background: #a3e635; }
+@media (prefers-reduced-motion: reduce) { #afterglow-intro { transition: none; } }
