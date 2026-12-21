@@ -2,6 +2,11 @@ import {test,expect} from '@playwright/test';
 import {site} from '../site.config.mjs';
 const routes=[['','Music belongs'],['features/','Your library. Your rules.'],['download/','Not released yet.'],['changelog/','Progress, not promises.'],['about/','A little more melody.'],['privacy/','Your data is yours.'],['terms/','Use it responsibly.'],['support/','Need a hand?']] as const;
 const path=(route='')=>site.base+route;
+// The intro has its own real-media suite. Keep baseline page/navigation checks
+// independent of the eight-second film and test the post-intro experience.
+test.beforeEach(async({page})=>{
+ await page.addInitScript(()=>{try {sessionStorage.setItem('xurify:afterglow:v1','1');} catch {}});
+});
 for(const [route,heading] of routes)test(path(route)+' direct navigation, assets and refresh',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  page.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url());});
